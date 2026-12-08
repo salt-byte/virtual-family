@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>起家 · three.js 试点</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&family=Noto+Sans+SC:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="labels"></div>
+  <header class="top">
+    <div class="pill title"><b>起家</b><span id="themeName"></span></div>
+    <div class="pill" id="clock"></div>
+    <div class="pill speeds">
+      <button data-speed="1" class="on">×1</button><button data-speed="5">×5</button><button data-speed="20">×20</button>
+      <button id="skip" title="跳到下一个时段">⏭</button>
+    </div>
+    <button class="pill btn" id="themeBtn"></button>
+  </header>
+  <div class="tech"><span id="backend"></span> · <span id="fps"></span></div>
+  <footer class="bar">
+    <div class="who"><div class="dot"></div><div><b id="selName"></b><div id="selDoing"></div></div></div>
+    <div class="prog"><div id="selBar"></div></div>
+    <div class="hint">拖动看别的屋（← → 键也能换屋）· 点小人或名字选人，点这里的名字镜头跟过去</div>
+  </footer>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
