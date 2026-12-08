@@ -1,0 +1,516 @@
+// 程府夜盗：起家富户大院改成的潜入偷窃关。夜里溜进程府，避开打灯笼巡夜的家丁，别把睡着的一家人吵醒，
+// 偷走三样东西，从大门溜出去。碰撞、视线、躲柜子、追人的做法从夜里溜门搬来（geom.js、nav.js）。
+import * as THREE from 'three/webgpu';
+import { pass, mrt, output, normalView, mix, float } from 'three/tsl';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { buildHouse } from '../house.js';
+import { qijia } from '../theme-qijia.js';
+import { Figure } from '../people.js';
+import { groundY } from '../plan.js';
+import { texturize } from '../textures.js';
+import { settled } from '../models.js';
+import { mergeStatic } from '../merge.js';
+import { YAW, PITCH } from '../view.js';
+import { setFocus } from '../xray.js';
+import { box, cyl, ball, torus } from '../kit.js';
+import { BOUNDS, SOLIDS, SIGHT, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
+import { move, castRay, lineOfSight, angleDiff } from './geom.js';
+import { makeNav } from './nav.js';
+import './thief.css';
+
+const $ = s => document.querySelector(s);
+const MAX_LAMPS = 10;
+
+// ---------------------------------------------------------------------------- 渲染
+const renderer = new THREE.WebGPURenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.prepend(renderer.domElement);
+await renderer.init();
+
+const scene = new THREE.Scene();
+const VIEW = 15;
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+function resize() {
+  const a = innerWidth / innerHeight;
+  Object.assign(cam, { left: -VIEW * a, right: VIEW * a, top: VIEW, bottom: -VIEW });
+  cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize); resize();
+
+// 夜里：天光压暗偏蓝，月光从西北斜照，屋里的灯、灯笼是主光。
+const hemi = new THREE.HemisphereLight('#7C8FC8', '#2A2A40', 0.55);
+const moon = new THREE.DirectionalLight('#9FB2E8', 0.55);
+moon.castShadow = true;
+moon.shadow.mapSize.set(2048, 2048);
+Object.assign(moon.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 90 });
+moon.shadow.bias = -0.0005; moon.shadow.normalBias = 0.03;
+scene.add(hemi, moon, moon.target);
+
+const pipeline = new THREE.RenderPipeline(renderer);
+const scenePass = pass(scene, cam);
+scenePass.setMRT(mrt({ output, normal: normalView }));
+const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), cam);
+aoPass.resolutionScale = 0.5;
+aoPass.radius.value = 0.6; aoPass.distanceExponent.value = 1.2; aoPass.scale.value = 1.3;
+const col = scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.85));
+const glow = bloom(col, 0.9, 0.5, 0.82);
+pipeline.outputNode = col.add(glow);
+
+// ---------------------------------------------------------------------------- 宅院
+const theme = qijia();
+const world = buildHouse(theme);
+scene.add(world.group);
+world.group.updateMatrixWorld(true);
+texturize(world);
+scene.background = new THREE.Color(theme.sky?.night ?? '#141a2e');
+for (const g of theme.glows) g.emissiveIntensity = 2.6;
+settled().then(() => mergeStatic(world.group));
+
+// 屋里的灯比真光源多：固定几个真光源，跟着小偷挪到离他最近的那几盏灯上。
+const allLamps = world.lamps.map(l => ({ ...l, p: l.parent.localToWorld(new THREE.Vector3(l.x, l.y, l.z)) }));
+const lamps = Array.from({ length: Math.min(MAX_LAMPS, allLamps.length) }, () => { const pl = new THREE.PointLight('#ffffff', 0, 5, 1.6); scene.add(pl); return pl; });
+let lampKey = null;
+function placeLamps(t) {
+  const key = `${Math.round(t.x)},${Math.round(t.z)}`;
+  if (key === lampKey) return; lampKey = key;
+  allLamps.map(l => [l, Math.hypot(l.p.x - t.x, l.p.z - t.z) - l.power]).sort((a, b) => a[1] - b[1]).slice(0, lamps.length)
+    .forEach(([l], i) => { const pl = lamps[i]; pl.position.copy(l.p); pl.color.set(l.hex); pl.distance = l.range; pl.intensity = l.power * 0.9; });
+}
+
+// ---------------------------------------------------------------------------- 人
+const R = 0.2;   // 碰撞半径
+const nav = makeNav(SOLIDS, R, BOUNDS);
+const figDefs = Object.fromEntries(theme.people.map(p => [p.id, p]));
+
+function addFigure(def) {
+  const fig = new Figure(def);
+  scene.add(fig.root);
+  return fig;
+}
+const tagsEl = $('#tags');
+function makeTag() { const t = document.createElement('div'); t.className = 'ntag'; t.innerHTML = '<i></i><b></b>'; tagsEl.append(t); return t; }
+
+// 小偷：一身黑，背个布袋，偷到东西布袋就鼓起来。
+const player = {
+  x: START.x, z: START.z, face: START.face, gy: 0, ph: 0, hidden: null, loot: [], moving: false, running: false,
+  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#22252B', trim: '#7A1E1E', bottom: '#1A1C20', shoe: '#111', hairStyle: 'short' } }),
+};
+{
+  const g = new THREE.Group(); g.position.set(0, 0.05, -0.2); player.fig.j.torso.add(g);
+  ball(g, 0.2, 0, 0.0, 0, '#8E7A58', { s: [1, 1.15, 0.8] }); player.sack = g; g.visible = false;
+  // 蒙面巾
+  box(player.fig.j.neck, 0.36, 0.1, 0.34, 0, 0.18, 0.03, '#1A1A1E', { round: 0.04 });
+}
+
+// 视野扇形：贴着地面画，碰到墙和高家具就截断。
+const FAN_RAYS = 40;
+function makeFan() {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((FAN_RAYS + 1) * 3), 3));
+  const idx = []; for (let i = 1; i < FAN_RAYS; i++) idx.push(0, i, i + 1);
+  geo.setIndex(idx);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicNodeMaterial({ color: '#FFE08A', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+  m.frustumCulled = false; m.renderOrder = 3; scene.add(m);
+  return m;
+}
+
+// 灯笼：家丁右手提着，真的会照亮周围。
+function makeLantern(fig) {
+  const g = new THREE.Group();
+  g.position.set(0, -(fig.B.ELBOW - fig.B.WRIST) - 0.1, 0.06);
+  cyl(g, 0.006, 0.16, 0, -0.16, 0, '#3A2A1E');
+  const shade = ball(g, 0.1, 0, -0.3, 0, '#E8503A', { glow: 2.2, glowColor: '#FF8A50', s: [1, 1.25, 1] });
+  torus(g, 0.06, 0.012, 0, -0.18, 0, '#2A1E14', { rx: Math.PI / 2 });
+  torus(g, 0.06, 0.012, 0, -0.42, 0, '#2A1E14', { rx: Math.PI / 2 });
+  fig.j.elbowR.add(g);
+  const light = new THREE.PointLight('#FFB070', 5, 7, 1.6);
+  scene.add(light);
+  return { g, shade, light };
+}
+
+const npcs = [];
+for (const def of GUARDS) {
+  const p0 = def.route[0];
+  const fig = addFigure({ id: def.id, name: def.name, body: 'father', look: def.look });
+  const n = { kind: 'guard', def, name: def.name, fig, x: p0.x, z: p0.z, face: p0.face ?? 0, base: p0.face ?? 0, gy: 0, ph: 0,
+    mode: 'route', leg: 0, wait: p0.wait ?? 0, t: Math.random() * 5, path: [], suspicion: 0, range: 7, half: 0.72, speed: def.speed };
+  n.lantern = makeLantern(fig);
+  // 路线点之间用找路连起来，免得穿过家具
+  n.legs = def.route.map((p, i) => { const q = def.route[(i + 1) % def.route.length]; return nav.findPath(p, q) ?? [q]; });
+  n.path = n.legs[0].map(p => ({ ...p }));
+  n.fan = makeFan(); n.tag = makeTag();
+  npcs.push(n);
+}
+for (const s of SLEEPERS) {
+  const def = figDefs[s.id];
+  const fig = addFigure(def);
+  const w = s.spot.world;
+  const n = { kind: 'sleeper', def, name: def.name.split(' ')[0], fig, spot: s.spot, x: w.x, z: w.z, face: w.face, base: w.face, gy: 0, ph: Math.random() * 9,
+    mode: 'sleep', path: [], suspicion: 0, drowsy: 0, t: 0, range: s.id === 'child' ? 4.5 : 5.5, half: 0.7, speed: s.id === 'child' ? 0.9 : 0.85,
+    light: s.id === 'child' ? 0.7 : s.id.startsWith('grand') ? 1.25 : 1 };   // 老人觉轻，小孩睡得死
+  n.fan = makeFan(); n.fan.visible = false; n.tag = makeTag();
+  npcs.push(n);
+}
+
+// ---------------------------------------------------------------------------- 赃物、躲藏处、出口
+const goldRing = () => {
+  const m = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.022, 8, 40), new THREE.MeshBasicNodeMaterial({ color: '#FFD54F', transparent: true, opacity: 0.9, depthWrite: false }));
+  m.rotation.x = Math.PI / 2; m.renderOrder = 4; return m;
+};
+const loot = LOOT.map(l => {
+  const g = new THREE.Group();
+  const gy = groundY(l.x, l.z) + 0.08;
+  g.position.set(l.x, gy + l.y, l.z); g.rotation.y = l.face;
+  if (l.look === 'box') { box(g, 0.26, 0.14, 0.18, 0, 0, 0, '#7A2E28', { round: 0.02, glow: 0.25 }); box(g, 0.28, 0.03, 0.2, 0, 0.14, 0, '#C9A35A', { round: 0.01, m: 0.8, r: 0.3, glow: 0.4 }); }
+  if (l.look === 'censer') { cyl(g, 0.12, 0.16, 0, 0, 0, '#D4A64A', { rb: 0.09, m: 0.9, r: 0.3, glow: 0.5 }); for (const s of [-1, 1]) torus(g, 0.035, 0.01, s * 0.13, 0.13, 0, '#D4A64A', { m: 0.9, r: 0.3 }); }
+  if (l.look === 'ruyi') { box(g, 0.34, 0.03, 0.05, 0, 0.02, 0, '#8FD3B0', { round: 0.015, r: 0.2, glow: 0.5, glowColor: '#5FC39A' }); ball(g, 0.06, -0.17, 0.04, 0, '#8FD3B0', { s: [1, 0.5, 1.2], glow: 0.5, glowColor: '#5FC39A' }); }
+  scene.add(g);
+  const ring = goldRing(); ring.position.set(l.reach.x, groundY(l.reach.x, l.reach.z) + 0.1, l.reach.z); scene.add(ring);
+  return { ...l, mesh: g, ring, taken: false };
+});
+const exitRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.66, 48), new THREE.MeshBasicNodeMaterial({ color: '#66FF99', transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+exitRing.rotation.x = -Math.PI / 2; exitRing.position.set(EXIT.x, 0.06, EXIT.z); exitRing.visible = false; scene.add(exitRing);
+// 躲藏处：地上一圈淡淡的虚线，走近了才亮
+const hides = HIDES.map(h => {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.28, 32), new THREE.MeshBasicNodeMaterial({ color: '#A8C8FF', transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; m.position.set(h.x, groundY(h.x, h.z) + 0.1, h.z); m.renderOrder = 4; scene.add(m);
+  return { ...h, ring: m };
+});
+
+// ---------------------------------------------------------------------------- 镜头：跟着小偷，拖动转，滚轮远近
+const camState = { yaw: YAW, zoom: 2.6, target: new THREE.Vector3(START.x, 0, START.z) };
+let drag = null;
+renderer.domElement.addEventListener('pointerdown', e => { drag = e.clientX; renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (drag == null) return;
+  camState.yaw = Math.max(YAW - 1.1, Math.min(YAW + 1.1, camState.yaw - (e.clientX - drag) * 0.005));
+  drag = e.clientX;
+});
+addEventListener('pointerup', () => (drag = null));
+renderer.domElement.addEventListener('wheel', e => { camState.zoom = Math.min(6, Math.max(1.4, camState.zoom * (1 - e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
+const off = new THREE.Vector3();
+function updateCamera(dt) {
+  camState.target.lerp(new THREE.Vector3(player.x, player.gy, player.z), 1 - Math.exp(-dt * 6));
+  off.set(Math.cos(PITCH) * Math.sin(camState.yaw), Math.sin(PITCH), Math.cos(PITCH) * Math.cos(camState.yaw)).multiplyScalar(45);
+  cam.position.copy(camState.target).add(off);
+  cam.lookAt(camState.target);
+  cam.zoom += (camState.zoom - cam.zoom) * (1 - Math.exp(-dt * 8)); cam.updateProjectionMatrix();
+  moon.target.position.copy(camState.target);
+  moon.position.set(camState.target.x - 14, 26, camState.target.z - 18);
+  placeLamps(camState.target);
+}
+
+// ---------------------------------------------------------------------------- 输入
+const keys = new Set();
+addEventListener('keydown', e => {
+  keys.add(e.code);
+  if (e.code === 'KeyE' && !e.repeat) interact();
+  if (e.code === 'KeyR' && state !== 'play') location.reload();
+  if (e.code === 'Space' && state === 'intro') start();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+
+let state = 'intro', t0 = 0, caughtBy = '';
+function start() { state = 'play'; $('#overlay').hidden = true; t0 = performance.now(); }
+$('#overlay').addEventListener('click', () => state === 'intro' && start());
+
+function nearestInteractable() {
+  if (player.hidden) return { kind: 'unhide', label: `从${player.hidden.name}里出来` };
+  let best = null, bd = 0.75;
+  for (const l of loot) if (!l.taken) { const d = Math.hypot(l.reach.x - player.x, l.reach.z - player.z); if (d < bd) { bd = d; best = { kind: 'loot', l, label: `拿走${l.name}` }; } }
+  for (const h of hides) { const d = Math.hypot(h.x - player.x, h.z - player.z); if (d < bd) { bd = d; best = { kind: 'hide', h, label: `躲进${h.name}` }; } }
+  return best;
+}
+function interact() {
+  if (state !== 'play') return;
+  const it = nearestInteractable();
+  if (!it) return;
+  if (it.kind === 'loot') {
+    it.l.taken = true; it.l.mesh.visible = false; it.l.ring.visible = false; player.loot.push(it.l); player.sack.visible = true;
+    noise(player, 2.2, 0.5);   // 拿东西有一点响动
+    refreshHud();
+  }
+  if (it.kind === 'hide') { player.hidden = it.h; player.x = it.h.x; player.z = it.h.z; player.fig.root.visible = false; }
+  if (it.kind === 'unhide') { player.hidden = null; player.fig.root.visible = true; }
+}
+function refreshHud() {
+  $('#loot').innerHTML = loot.map(l => `<li class="${l.taken ? 'got' : ''}"><b>${l.name}</b><span>${l.where}</span></li>`).join('')
+    + `<li class="${player.loot.length === loot.length ? '' : 'dim'}"><b>从大门溜出去</b></li>`;
+  exitRing.visible = player.loot.length === loot.length;
+  $('#purse').textContent = player.loot.reduce((a, l) => a + l.value, 0);
+}
+refreshHud();
+
+function end(win) {
+  state = win ? 'won' : 'caught';
+  const secs = Math.round((performance.now() - t0) / 1000);
+  $('#ovTitle').textContent = win ? '得手了' : '被逮住了';
+  $('#ovBody').innerHTML = win
+    ? `摸走${player.loot.map(l => l.name).join('、')}，共值 ${player.loot.reduce((a, l) => a + l.value, 0)} 两银子。用了 ${Math.floor(secs / 60)} 分 ${secs % 60} 秒。`
+    : `${caughtBy}一把揪住了你的后领。`;
+  $('#ovHint').textContent = '按 R 再来一回';
+  $('#overlay').className = win ? 'win' : 'lose'; $('#overlay').hidden = false;
+  $('#alarm').hidden = true;
+}
+
+// ---------------------------------------------------------------------------- 响动
+// 跑起来脚步声大，拿东西有一点声；隔着墙声音小一半。睡着的人听见了会慢慢醒，家丁听见了过来看。
+function noise(src, radius, amount) {
+  for (const n of npcs) {
+    const d = Math.hypot(n.x - src.x, n.z - src.z);
+    const r = lineOfSight(n, src, SIGHT) ? radius : radius * 0.5;
+    if (d > r) continue;
+    const k = amount * (1 - d / r);
+    if (n.mode === 'sleep') { n.drowsy += k * n.light; n.heard = { x: src.x, z: src.z }; }
+    else if (n.kind === 'guard' && n.mode === 'route' && k > 0.02) hear(n, src);
+  }
+}
+function hear(n, src) {   // 听见动静：走过去看看
+  n.mode = 'investigate'; n.last = { x: src.x, z: src.z };
+  n.path = nav.findPath(n, n.last) ?? [n.last];
+}
+
+// ---------------------------------------------------------------------------- 每帧：小偷
+const WALK = 1.9, RUN = 3.5;
+function updatePlayer(dt) {
+  player.moving = false;
+  if (player.hidden) return;
+  let fx = 0, fz = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) fz -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) fz += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) fx -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) fx += 1;
+  if (!fx && !fz) return;
+  const n = Math.hypot(fx, fz); fx /= n; fz /= n;
+  // 方向跟着镜头：W 往画面里走
+  const s = Math.sin(camState.yaw), c = Math.cos(camState.yaw);
+  const dx = fx * c + fz * s, dz = -fx * s + fz * c;
+  player.running = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const sp = player.running ? RUN : WALK;
+  const circles = npcs.filter(m => m.mode !== 'sleep').map(m => ({ x: m.x, z: m.z, r: R }));
+  move(player, R, dx * sp * dt, dz * sp * dt, SOLIDS, circles);
+  player.face += angleDiff(Math.atan2(dx, dz), player.face) * (1 - Math.exp(-dt * 14));
+  player.moving = true;
+  player.ph += dt * sp * 4.2;
+  if (player.running) noise(player, 5.5, dt * 0.9);
+  else noise(player, 1.4, dt * 0.25);
+}
+
+// ---------------------------------------------------------------------------- 每帧：家丁和家里人
+// 家丁：route 按路线走、停、张望 → investigate 听见动静走过去 → search 原地张望 → return 回路线。
+// 家里人：sleep 睡着，响动攒够了醒 → rise 起身 → investigate 去响动的地方看 → search → back 走回床边 → lie 躺回去。
+// 谁看见小偷都是疑心涨，涨满了 chase：喊人、追；碰到就逮住。
+const CHASE_SPEED = 3.2, SEARCH_TIME = 3.5, CATCH_DIST = R * 2 + 0.15;
+
+function followPath(n, speed, dt) {
+  let step = speed * dt;
+  while (n.path.length && step > 0) {
+    const p = n.path[0], dx = p.x - n.x, dz = p.z - n.z, d = Math.hypot(dx, dz);
+    if (d > 1e-4) n.face += angleDiff(Math.atan2(dx, dz), n.face) * (1 - Math.exp(-dt * 10));
+    if (d <= step) { n.x = p.x; n.z = p.z; step -= d; n.path.shift(); }
+    else { n.x += (dx / d) * step; n.z += (dz / d) * step; step = 0; }
+  }
+  n.walking = true; n.ph += dt * speed * 4.2;
+  return n.path.length === 0;
+}
+
+function startChase(n) {
+  if (n.mode === 'chase') return;
+  n.mode = 'chase'; n.suspicion = 1; n.replan = 0; n.path = [];
+  $('#alarm').hidden = false;
+  $('#alarm').textContent = n.kind === 'guard' ? `${n.name.split(' ')[1]}：「有贼！」` : `${n.name}：「来人啊，有贼！」`;
+  // 一喊，附近醒着的家丁都听见了
+  for (const m of npcs) if (m !== n && m.kind === 'guard' && m.mode === 'route' && Math.hypot(m.x - n.x, m.z - n.z) < 12) hear(m, player);
+  for (const m of npcs) if (m.mode === 'sleep' && Math.hypot(m.x - n.x, m.z - n.z) < 8) m.drowsy = 1;
+}
+function giveUp(n) {
+  n.suspicion = 0;
+  if (n.kind === 'guard') { const home = n.def.route[n.leg]; n.mode = 'return'; n.path = nav.findPath(n, home) ?? [home]; }
+  else { n.mode = 'back'; n.path = nav.findPath(n, n.spot.approach) ?? [n.spot.approach]; }
+  if (!npcs.some(m => m.mode === 'chase')) $('#alarm').hidden = true;
+}
+
+function updateNpc(n, dt) {
+  n.t += dt; n.walking = false;
+  const dist = Math.hypot(player.x - n.x, player.z - n.z);
+  const toPlayer = Math.atan2(player.x - n.x, player.z - n.z);
+
+  switch (n.mode) {
+    case 'sleep':
+      n.drowsy = Math.max(0, n.drowsy - dt * 0.04);
+      if (n.drowsy >= 1) { n.mode = 'rise'; n.t = 0; n.last = n.heard ?? { x: player.x, z: player.z }; }
+      return;
+    case 'rise': case 'lie': {   // 从床上挪到床边站着 / 从床边躺回去，0.8 秒
+      const k = Math.min(1, n.t / 0.8), e = k * k * (3 - 2 * k);
+      const a = n.spot.approach, w = n.spot.world;
+      const [from, to] = n.mode === 'rise' ? [w, a] : [a, w];
+      n.x = from.x + (to.x - from.x) * e; n.z = from.z + (to.z - from.z) * e;
+      if (k >= 1) {
+        if (n.mode === 'rise') { n.mode = 'investigate'; n.path = nav.findPath(n, n.last) ?? [n.last]; }
+        else { n.mode = 'sleep'; n.drowsy = 0; n.face = w.face; }
+      }
+      return;
+    }
+    case 'chase': {
+      const visible = !player.hidden && dist < 12 && lineOfSight(n, player, SIGHT);
+      if (visible) { n.last = { x: player.x, z: player.z }; n.sawHide = false; }
+      else if (player.hidden && n.wasVisible) n.sawHide = true;   // 当着面躲进柜子，照样揪出来
+      n.wasVisible = visible;
+      if (n.sawHide) n.last = { x: player.x, z: player.z };
+      if (dist < CATCH_DIST && (!player.hidden || n.sawHide)) { caughtBy = n.name; end(false); return; }
+      n.replan = (n.replan ?? 0) - dt;
+      if (n.replan <= 0) { n.path = nav.findPath(n, n.last) ?? [n.last]; n.replan = 0.25; }
+      if (followPath(n, n.kind === 'guard' ? CHASE_SPEED : CHASE_SPEED * 0.8, dt) && !visible && !n.sawHide) { n.mode = 'search'; n.searchT = SEARCH_TIME; n.base = n.face; n.t = 0; }
+      return;
+    }
+    case 'investigate':
+      if (n.suspicion > 0.3) { n.face += angleDiff(toPlayer, n.face) * (1 - Math.exp(-dt * 3)); return; }
+      if (followPath(n, n.speed * 1.2, dt)) { n.mode = 'search'; n.searchT = SEARCH_TIME; n.base = n.face; n.t = 0; }
+      return;
+    case 'search':
+      n.face = n.base + Math.sin(n.t * 2.2) * 1.3;
+      n.searchT -= dt;
+      if (n.searchT <= 0) giveUp(n);
+      return;
+    case 'return':
+      if (followPath(n, n.speed * 1.2, dt)) { n.mode = 'route'; n.wait = 0; n.path = []; }
+      return;
+    case 'back':
+      if (followPath(n, n.speed, dt)) { n.mode = 'lie'; n.t = 0; }
+      return;
+  }
+
+  // route：家丁巡夜
+  if (n.suspicion > 0.3) { n.face += angleDiff(toPlayer, n.face) * (1 - Math.exp(-dt * 3)); return; }
+  if (n.wait > 0) {
+    n.wait -= dt;
+    const cur = n.def.route[n.leg];
+    n.face = n.base + Math.sin(n.t * 1.1) * (cur.look ?? 0);
+    return;
+  }
+  if (!n.path.length) n.path = n.legs[n.leg].map(p => ({ ...p }));
+  if (followPath(n, n.speed, dt)) {
+    n.leg = (n.leg + 1) % n.def.route.length;
+    const p = n.def.route[n.leg];
+    n.wait = p.wait ?? 0; n.base = p.face ?? n.face; n.t = 0;
+    n.path = p.wait ? [] : n.legs[n.leg].map(q => ({ ...q }));
+  }
+}
+
+// 视野：扇形里打一排线，碰到墙或高家具截断。小偷在里面、中间没挡，疑心就涨；跑着涨得快；贴身撞上当场发现。
+function updateSight(n, dt) {
+  const awake = !['sleep', 'rise', 'lie'].includes(n.mode);
+  n.fan.visible = awake;
+  if (!awake) return;
+  const near = SIGHT.filter(b => b.x1 > n.x - n.range && b.x0 < n.x + n.range && b.z1 > n.z - n.range && b.z0 < n.z + n.range);
+  const pos = n.fan.geometry.attributes.position;
+  const half = n.mode === 'search' ? n.half * 1.3 : n.half;
+  pos.setXYZ(0, n.x, groundY(n.x, n.z) + 0.14, n.z);
+  for (let i = 0; i < FAN_RAYS; i++) {
+    const a = n.face - half + (2 * half * i) / (FAN_RAYS - 1);
+    const dx = Math.sin(a), dz = Math.cos(a);
+    const t = castRay(n.x, n.z, dx, dz, n.range, near);
+    const x = n.x + dx * t, z = n.z + dz * t;
+    pos.setXYZ(i + 1, x, groundY(x - dx * 0.05, z - dz * 0.05) + 0.14, z);
+  }
+  pos.needsUpdate = true;
+
+  if (state === 'play' && n.mode !== 'chase') {
+    let seen = false;
+    if (!player.hidden) {
+      const d = Math.hypot(player.x - n.x, player.z - n.z);
+      const offA = Math.abs(angleDiff(Math.atan2(player.x - n.x, player.z - n.z), n.face));
+      if (d < CATCH_DIST + 0.05) { seen = true; n.suspicion = 1; }
+      else if (d < n.range && offA < half && lineOfSight(n, player, near)) {
+        seen = true;
+        n.suspicion += n.mode === 'search' ? 1 : dt * (0.45 + 1.7 * (1 - d / n.range)) * (player.running ? 1.6 : 1);
+      }
+    }
+    if (!seen) n.suspicion = Math.max(0, n.suspicion - dt * 0.3);
+    if (n.suspicion >= 1) { n.last = { x: player.x, z: player.z }; n.wasVisible = true; startChase(n); }
+  }
+  const s = n.mode === 'chase' || n.mode === 'search' ? 1 : Math.min(1, n.suspicion);
+  n.fan.material.color.setRGB(1, 0.88 - 0.7 * s, 0.54 - 0.54 * s);
+  n.fan.material.opacity = 0.2 + 0.25 * s;
+}
+
+// ---------------------------------------------------------------------------- 摆人
+function placeFigure(o, pose, moving, dt) {
+  const gt = groundY(o.x, o.z);
+  o.gy = o.gy + (gt - o.gy) * Math.min(1, dt * 8);
+  const r = o.fig.root, B = o.fig.B;
+  if (pose === 'lie') {   // 躺着以脚为轴放倒，脚往床尾挪半个身子
+    const sp = o.spot.world, h = o.fig.height;
+    r.position.set(sp.x + Math.sin(sp.face) * h * 0.5, o.gy + (sp.y ?? 0) + B.BODY[0] * 0.5 * o.fig.S + 0.08, sp.z + Math.cos(sp.face) * h * 0.5);
+    r.rotation.set(-Math.PI / 2, sp.face, 0);
+  } else {
+    r.position.set(o.x, o.gy + 0.08, o.z);
+    r.rotation.set(0, o.face, 0);
+  }
+  o.fig.animate(dt, pose, o.ph, moving);
+}
+
+const tmp = new THREE.Vector3();
+function placeTag(n) {
+  let text = '', cls = '', fill = 0;
+  if (n.mode === 'sleep') { text = 'z z z'; cls = 'zz'; fill = Math.min(1, n.drowsy); }
+  else if (n.mode === 'chase') { text = '!'; cls = 'alert'; fill = 1; }
+  else if (['investigate', 'search', 'rise'].includes(n.mode)) { text = '?'; fill = Math.max(n.suspicion, 0.35); }
+  else if (n.suspicion > 0.05) { text = '?'; fill = n.suspicion; }
+  n.tag.className = `ntag ${cls}`;
+  n.tag.querySelector('b').textContent = text;
+  n.tag.querySelector('i').style.width = `${Math.round(fill * 100)}%`;
+  const lying = n.mode === 'sleep' || n.mode === 'lie';
+  tmp.set(n.fig.root.position.x, n.gy + (lying ? 1.1 : n.fig.height + 0.45), n.fig.root.position.z).project(cam);
+  n.tag.style.transform = `translate(${(tmp.x * 0.5 + 0.5) * innerWidth}px, ${(-tmp.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;
+  n.tag.style.display = text ? '' : 'none';
+}
+
+// ---------------------------------------------------------------------------- 主循环
+const focus = Array.from({ length: 6 }, () => new THREE.Vector3());
+let last = performance.now(), elapsed = 0;
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
+  if (state === 'play') updatePlayer(dt);
+  for (const n of npcs) {
+    if (state === 'play') updateNpc(n, dt);
+    updateSight(n, dt);
+    const lying = n.mode === 'sleep' || (n.mode === 'rise' && n.t < 0.4) || (n.mode === 'lie' && n.t > 0.4);
+    placeFigure(n, lying ? 'lie' : 'stand', n.walking, dt);
+    if (n.lantern) {
+      n.lantern.g.getWorldPosition(n.lantern.light.position); n.lantern.light.position.y -= 0.2;
+      n.lantern.light.intensity = 5 + Math.sin(elapsed * 7 + n.ph) * 0.4;
+    }
+    placeTag(n);
+  }
+  placeFigure(player, 'stand', player.moving, dt);
+  for (const f of world.tick) f(elapsed);
+  for (const l of loot) if (!l.taken) l.ring.scale.setScalar(1 + 0.12 * Math.sin(elapsed * 4));
+  exitRing.material.opacity = 0.5 + 0.3 * Math.sin(elapsed * 3);
+  for (const h of hides) h.ring.material.opacity = Math.hypot(h.x - player.x, h.z - player.z) < 2.5 ? 0.7 : 0.18;
+
+  if (state === 'play') {
+    const it = nearestInteractable();
+    $('#prompt').hidden = !it;
+    if (it) $('#promptText').textContent = it.label;
+    if (player.loot.length === loot.length && Math.hypot(player.x - EXIT.x, player.z - EXIT.z) < 0.75) end(true);
+    $('#stance').textContent = player.hidden ? `躲在${player.hidden.name}里` : player.running ? '跑（脚步响）' : '走（轻手轻脚）';
+  }
+  updateCamera(dt);
+  // 挡住小偷和家丁的树冠、亭子顶镂空
+  const pts = [[focus[0].set(player.x, player.gy + 0.8, player.z), 1.4]];
+  npcs.filter(n => n.kind === 'guard').slice(0, 4).forEach((n, i) => pts.push([focus[i + 1].set(n.x, n.gy + 0.8, n.z), 1.1]));
+  setFocus(pts);
+  pipeline.render();
+});
+
+window.__game = { player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };

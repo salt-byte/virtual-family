@@ -1,0 +1,137 @@
+// 程府夜里这一关：从起家富户大院的布局（plan.js）算出碰撞、挡视线的东西、躲藏处、要偷的东西、
+// 家丁巡夜路线和睡觉的人。单位米；x 往东，z 往南。朝向和 people.js 一样：face 是绕 y 轴的角，正前方 (sin f, cos f)。
+import { WALLS, STATIONS, SITE } from '../plan.js';
+
+const C = SITE.compoundRect;   // 院墙围起来的那块：x 11.9–47.6，z 6.3–26.6
+
+// 能走的地：院墙里面，加大门外一条路。
+export const BOUNDS = { x0: C.x0 - 0.6, z0: C.z0 - 0.6, x1: C.x1 + 0.6, z1: C.z1 + 3.2 };
+
+// ---------------------------------------------------------------------------- 墙
+// 屋墙（tall / low）在游戏里都是整面墙：low 只是为了镜头看得进屋画矮了。院墙也挡视线；篱笆只挡人。
+export const SOLIDS = [], SIGHT = [];
+for (const w of WALLS) {
+  const t = Math.max(w.t ?? 0.2, 0.16);
+  const cuts = [...w.doors].sort((a, b) => a[0] - b[0]);
+  let a = w.from;
+  const runs = [];
+  for (const [d0, d1] of cuts) { if (d0 > a) runs.push([a, d0]); a = d1; }
+  if (w.to > a) runs.push([a, w.to]);
+  for (const [r0, r1] of runs) {
+    // 门洞两边不加厚（画面上墙多出半个墙厚，碰撞不跟，门洞留足 0.7 米）
+    const e0 = cuts.some(([, d1]) => Math.abs(d1 - r0) < 1e-3) ? 0 : t / 2;
+    const e1 = cuts.some(([d0]) => Math.abs(d0 - r1) < 1e-3) ? 0 : t / 2;
+    const b = w.axis === 'x'
+      ? { x0: w.at - t / 2, x1: w.at + t / 2, z0: r0 - e0, z1: r1 + e1 }
+      : { x0: r0 - e0, x1: r1 + e1, z0: w.at - t / 2, z1: w.at + t / 2 };
+    SOLIDS.push(b);
+    if (w.style !== 'fence') SIGHT.push(b);
+  }
+}
+// 大门外那条路的边：左右和南边各一道看不见的墙。
+for (const b of [
+  { x0: BOUNDS.x0 - 1, x1: C.x0, z0: C.z1, z1: BOUNDS.z1 + 1 },
+  { x0: C.x1, x1: BOUNDS.x1 + 1, z0: C.z1, z1: BOUNDS.z1 + 1 },
+  { x0: BOUNDS.x0 - 1, x1: BOUNDS.x1 + 1, z0: BOUNDS.z1 - 0.2, z1: BOUNDS.z1 + 1 },
+]) SOLIDS.push(b);
+
+// ---------------------------------------------------------------------------- 家具
+// 架子、柜子、屏风、带帐子的床、草垛、柴垛、假山这些比人高，挡视线；其余（桌椅、缸、花盆）只挡人。
+const TALL = new Set(['qj_canopy_bed', 'qj_tall_cabinet', 'qj_bookshelf', 'qj_curio_shelf', 'qj_screen_carved', 'qj_screen_wall',
+  'qj_clothes_rack', 'qj_haystack', 'qj_firewood_stack', 'qj_rockery']);
+const TALL_TYPES = new Set(['woodpile', 'coop', 'canopy_bed']);
+const SKIP = new Set(['grape_trellis', 'pavilion']);   // 葡萄架、亭子是顶棚，底下能走（亭子只算四根柱子）
+const OUTSIDE = new Set(['riverside', 'bamboo_grove', 'field_ridge', 'hill_path', 'village_tree']);
+
+export const footprint = st => {
+  const turned = Math.abs(Math.sin(st.ry)) > 0.5;
+  const [hw, hd] = turned ? [st.d / 2, st.w / 2] : [st.w / 2, st.d / 2];
+  return { x0: st.x - hw, x1: st.x + hw, z0: st.z - hd, z1: st.z + hd };
+};
+for (const st of STATIONS) {
+  if (OUTSIDE.has(st.room) || st.noBlock) continue;
+  if (st.type === 'pavilion') {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = st.x + sx * (st.w / 2 - 0.15), z = st.z + sz * (st.d / 2 - 0.15);
+      SOLIDS.push({ x0: x - 0.12, x1: x + 0.12, z0: z - 0.12, z1: z + 0.12 });
+    }
+    continue;
+  }
+  if (SKIP.has(st.type)) continue;
+  const b = footprint(st);
+  SOLIDS.push(b);
+  if (TALL.has(st.model) || TALL_TYPES.has(st.type)) SIGHT.push(b);
+}
+
+// ---------------------------------------------------------------------------- 躲藏处
+// 站到家具正面跟前按 E 钻进去。
+const front = (st, gap = 0.32) => {
+  const b = footprint(st), f = { x: Math.sin(st.ry), z: Math.cos(st.ry) };
+  const reach = Math.abs(f.x) > 0.5 ? (b.x1 - b.x0) / 2 : (b.z1 - b.z0) / 2;
+  return { x: st.x + f.x * (reach + gap), z: st.z + f.z * (reach + gap) };
+};
+const HIDE_NAMES = { qj_tall_cabinet: '大立柜', qj_haystack: '草垛', qj_firewood_stack: '柴垛', qj_rockery: '假山洞' };
+export const HIDES = STATIONS.filter(st => HIDE_NAMES[st.model] && !OUTSIDE.has(st.room))
+  .filter(st => st.model !== 'qj_firewood_stack' || st.ry === 0)
+  .map(st => ({ name: HIDE_NAMES[st.model], station: st, ...front(st) }));
+
+// ---------------------------------------------------------------------------- 要偷的东西
+const find = (room, model) => STATIONS.find(s => s.room === room && s.model === model && (model !== 'qj_curio_shelf' || room !== 'hall' || s.x > 30));
+const LOOT_DEFS = [
+  { id: 'jewel', name: '首饰匣', where: '正房梳妆台上', st: find('bedroom', 'qj_dresser'), y: 0.95, value: 120, look: 'box' },
+  { id: 'censer', name: '鎏金香炉', where: '堂屋长案上', st: find('hall', 'qj_long_altar'), y: 1.0, value: 80, look: 'censer' },
+  { id: 'ruyi', name: '玉如意', where: '书房多宝格上', st: find('study', 'qj_curio_shelf'), y: 1.1, value: 150, look: 'ruyi' },
+];
+export const LOOT = LOOT_DEFS.map(d => {
+  const at = front(d.st, 0.3);
+  return { ...d, x: d.st.x, z: d.st.z, reach: at, face: d.st.ry };
+});
+
+// ---------------------------------------------------------------------------- 起点、出口
+const gate = { x: 29.4, z: C.z1 };
+export const START = { x: gate.x, z: C.z1 + 1.8, face: Math.PI };
+export const EXIT = { x: gate.x, z: C.z1 + 1.9 };
+
+// ---------------------------------------------------------------------------- 家丁巡夜
+// 路线点之间实际怎么走由 main.js 用找路连起来。wait：停几秒；look：停着时左右张望多大角度；face：停下朝哪。
+const N = Math.PI, S = 0, E = Math.PI / 2, W = -Math.PI / 2;
+export const GUARDS = [
+  {
+    id: 'afu', name: '家丁 阿福', speed: 1.1,
+    look: { skin: '#D9A880', hair: '#1E1814', top: '#4A4038', trim: '#B23A2E', bottom: '#2E2A26', shoe: '#1E1A18', hairStyle: 'cap' },
+    route: [
+      { x: 26.6, z: 22.2, wait: 2.5, look: 0.9, face: S },
+      { x: 21.4, z: 19.2 },
+      { x: 20.6, z: 14.6, wait: 2, look: 0.8, face: N },
+      { x: 29.4, z: 16.6, wait: 3, look: 1.0, face: N },
+      { x: 36.6, z: 14.4 },
+      { x: 37.4, z: 19.4, wait: 2, look: 0.8, face: E },
+      { x: 32.4, z: 21.4 },
+    ],
+  },
+  {
+    id: 'agui', name: '家丁 阿贵', speed: 1.0,
+    look: { skin: '#E4B48C', hair: '#1E1814', top: '#3A4450', trim: '#C9A35A', bottom: '#2A2E34', shoe: '#1E1A18', hairStyle: 'cap' },
+    route: [
+      { x: 44.4, z: 18.6, wait: 2, look: 0.9, face: N },
+      { x: 44.0, z: 15.6 },
+      { x: 39.0, z: 15.0, wait: 2.5, look: 1.0, face: W },
+      { x: 39.2, z: 20.9 },
+      { x: 37.4, z: 25.2, wait: 2.5, look: 0.9, face: W },
+      { x: 43.6, z: 24.6, wait: 2, look: 0.8, face: E },
+    ],
+  },
+];
+
+// ---------------------------------------------------------------------------- 睡觉的人
+// 一家五口睡在各自屋里：老爷夫人在正房，老太爷老夫人在西屋，小少爷在厢房。
+const bedSpots = type => STATIONS.filter(s => s.type === type).flatMap(s => s.spots);
+const canopies = STATIONS.filter(s => s.type === 'canopy_bed');
+const bedIn = room => canopies.find(s => s.room === room)?.spots ?? [];
+export const SLEEPERS = [
+  { id: 'father', spot: bedIn('bedroom')[0] },
+  { id: 'mother', spot: bedIn('bedroom')[1] },
+  { id: 'grandpa', spot: bedIn('west_room')[0] },
+  { id: 'grandma', spot: bedIn('west_room')[1] },
+  { id: 'child', spot: bedSpots('child_bed')[0] },
+].filter(s => s.spot);
