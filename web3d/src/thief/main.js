@@ -8,19 +8,21 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { buildHouse, floorAt } from '../house.js';
 import { qijia } from '../theme-qijia.js';
 import { Chibi } from './chibi.js';
-import { groundY, ROOMS, WALLS } from '../plan.js';
+import { groundY, ROOMS, WALLS, STATIONS } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
 import { mergeStatic } from '../merge.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // 2.5D：和起家主画面同一个斜角（俯角 40°、偏 14°，view.js），看得见墙和家具的正面。镜头固定，只跟着小偷走。
 import { box, cyl, ball, torus } from '../kit.js';
-import { BOUNDS, SOLIDS, SIGHT, WALL_RUNS, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
+import { BOUNDS, SOLIDS, SIGHT, WALL_RUNS, footprint, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
 import { move, castRay, lineOfSight, angleDiff } from './geom.js';
 import { makeNav } from './nav.js';
 import './thief.css';
 
 const $ = s => document.querySelector(s);
-const MAX_LAMPS = 10;
+const Q = new URLSearchParams(location.search);   // 调性能用的开关：?noao ?nobloom ?nooc ?lamps=N
+const MAX_LAMPS = Q.has('lamps') ? +Q.get('lamps') : 6;   // 一屏也就一两间屋，离镜头最近的六盏够了；每多一盏，每个像素都要多算一遍
 
 // ---------------------------------------------------------------------------- 渲染
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -49,7 +51,7 @@ const hemi = new THREE.HemisphereLight('#94AAE6', '#454C78', 1.35);
 const moon = new THREE.DirectionalLight('#AFC2FF', 1.05);
 moon.castShadow = true;
 moon.shadow.mapSize.set(2048, 2048);
-Object.assign(moon.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 90 });
+Object.assign(moon.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 90 });   // 只罩屏幕看得到的那块，阴影图里少画东西，影子也更清楚
 moon.shadow.bias = -0.0005; moon.shadow.normalBias = 0.03; moon.shadow.radius = 3;
 scene.add(hemi, moon, moon.target);
 
@@ -59,7 +61,7 @@ scenePass.setMRT(mrt({ output, normal: normalView }));
 const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), cam);
 aoPass.resolutionScale = 0.5;
 aoPass.radius.value = 0.6; aoPass.distanceExponent.value = 1.2; aoPass.scale.value = 1.3;
-const lit = scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.6));
+const lit = Q.has('noao') ? scenePass.getTextureNode('output') : scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.6));
 // 关灯：每个像素按它在地上的位置（从深度反推世界坐标）查「亮过没有」那张图，没亮过的压暗。斜着看墙和人也各按自己站的地方算。
 const camWorld = uniform(new THREE.Matrix4()), camProjInv = uniform(new THREE.Matrix4());
 const fogMap = { tex: null, x0: uniform(0), z0: uniform(0), w: uniform(1), h: uniform(1) };
@@ -68,8 +70,8 @@ const vpos = getViewPosition(uv(), scenePass.getTextureNode('depth').r, camProjI
 const wpos = camWorld.mul(vec4(vpos, 1)).xyz;
 const seen = fogTexNode.sample(vec2(wpos.x.sub(fogMap.x0).div(fogMap.w), float(1).sub(wpos.z.sub(fogMap.z0).div(fogMap.h)))).r;
 const col = mix(lit, vec3(0.027, 0.043, 0.094), float(1).sub(seen).mul(0.82));
-const glow = bloom(col, 0.5, 0.5, 0.88);
-pipeline.outputNode = col.add(glow);
+const glow = Q.has('nobloom') ? null : bloom(col, 0.5, 0.5, 0.88);
+pipeline.outputNode = Q.has('nobloom') ? col : col.add(glow);
 
 // ---------------------------------------------------------------------------- 宅院
 const theme = qijia();
@@ -105,7 +107,7 @@ stripOverhead(world.group);
 // 挡住小偷的东西整件淡下去：比人高的墙段、柱子、门、高柜子、照壁……各自是一件，不合并进大网格。
 // 每帧从小偷胸口、头顶、左右肩往镜头方向打几根线，碰到哪件，哪件在 0.2 秒里淡到三成；不挡了再慢慢回来。
 // 一整件一起淡，边就是它自己的边，没有圆洞，也不抖。没挡着的照样实心。
-const occluders = [];
+const occluders = [], stationBoxes = STATIONS.map(footprint);
 function collectOccluders(root, perObject = null) {
   root.updateMatrixWorld(true);
   const box = new THREE.Box3(), size = new THREE.Vector3();
@@ -113,31 +115,54 @@ function collectOccluders(root, perObject = null) {
   root.traverse(o => {
     if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material)) return;
     box.setFromObject(o);
-    if (box.max.y < 1.1 || box.isEmpty()) return;   // 矮的挡不住人
-    // 一件东西：往上找到最大的一层、但还不超过 4 米见方的那个组（一个柜子、一扇门的所有零件一起淡）
+    if (box.max.y < 1.4 || box.isEmpty()) return;   // 不到 1.4 米的挡不住人（椅背、桌子不算）
+    // 一件东西：墙上的东西归那一段墙，家具的零件归那件家具（按落点），一扇门的两片门板归那扇门；都不是就自己一件。
     let owner = o;
     if (perObject) owner = perObject(o) ?? o;
-    else for (let p = o.parent; p && p !== root; p = p.parent) { box.setFromObject(p).getSize(size); if (Math.max(size.x, size.z) > 4) break; owner = p; }
+    else {
+      const c = box.getCenter(size);
+      const wi = WALL_RUNS.findIndex(w => c.x > w.x0 - 0.35 && c.x < w.x1 + 0.35 && c.z > w.z0 - 0.35 && c.z < w.z1 + 0.35);
+      const si = wi >= 0 ? -1 : stationBoxes.findIndex(b => c.x > b.x0 - 0.1 && c.x < b.x1 + 0.1 && c.z > b.z0 - 0.1 && c.z < b.z1 + 0.1);
+      owner = wi >= 0 ? 'w' + wi : si >= 0 ? 's' + si : o;
+    }
     if (!groups.has(owner)) groups.set(owner, []);
     groups.get(owner).push(o);
   });
+  // 每件东西按材质合成一两个网格（不然几百个零件各画一次，再加阴影一次，卡）；材质各复制一份好单独淡出。
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), tmpM = new THREE.Matrix4();
   for (const [owner, meshes] of groups) {
     const b = new THREE.Box3(); for (const m of meshes) b.expandByObject(m);
-    const mats = new Map();
-    for (const m of meshes) {
-      m.userData.keep = true;
-      if (!mats.has(m.material)) { const c = m.material.clone(); c.transparent = false; mats.set(m.material, c); }
-      m.material = mats.get(m.material);
+    const animated = root === doorGroup;   // 门板要转，不能烘成一块
+    const mats = new Map(), byMat = new Map(), canon = new Map();
+    // 看起来一样的材质（同色、同贴图）当成一种，一件东西就只剩一两个网格
+    const sameMat = m => { if (m.colorNode || m.positionNode) return m; const k = [m.type, m.color?.getHexString(), m.map?.uuid, m.emissive?.getHexString(), m.side].join('|'); if (!canon.has(k)) canon.set(k, m); return canon.get(k); };
+    for (const m0 of meshes) {
+      const m = m0; m.material = sameMat(m.material);
+      if (!mats.has(m.material)) { const c = m.material.clone(); c.transparent = true; mats.set(m.material, c); }   // 一开始就是半透明材质，淡出只改 opacity，不用重新编译
+      if (animated) { m.material = mats.get(m.material); continue; }
+      if (!byMat.has(m.material)) byMat.set(m.material, []);
+      let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      g.morphAttributes = {};
+      g.applyMatrix4(tmpM.multiplyMatrices(inv, m.matrixWorld));
+      byMat.get(m.material).push({ g, shadow: m.castShadow });
+      m.parent.remove(m);
+    }
+    for (const [mat, list] of byMat) {
+      const merged = new THREE.Mesh(mergeGeometries(list.map(x => x.g)), mats.get(mat));
+      merged.castShadow = list.some(x => x.shadow); merged.receiveShadow = true; merged.userData.keep = true;
+      root.add(merged);
     }
     occluders.push({ box: b.expandByScalar(0.02), mats: [...mats.values()], o: 1 });
   }
 }
-const occRay = new THREE.Ray(), toCamV = TO_CAM.clone(), occHit = new THREE.Vector3();
+const occRay = new THREE.Ray(), toCamV = TO_CAM.clone(), occHit = new THREE.Vector3(), occSide = new THREE.Vector3(TO_CAM.z, 0, -TO_CAM.x).normalize(), occPts = [0, 1, 2, 3].map(() => new THREE.Vector3());
 function updateOcclusion(dt) {
-  const side = new THREE.Vector3(TO_CAM.z, 0, -TO_CAM.x).normalize();
-  const h = player.fig.height, base = new THREE.Vector3(player.x, player.gy, player.z);
-  const pts = [base.clone().setY(base.y + h * 0.5), base.clone().setY(base.y + h * 0.95),
-    base.clone().setY(base.y + h * 0.6).addScaledVector(side, 0.3), base.clone().setY(base.y + h * 0.6).addScaledVector(side, -0.3)];
+  const h = player.fig.height, y = player.gy, pts = occPts;   // 每帧不新建向量
+  pts[0].set(player.x, y + h * 0.5, player.z); pts[1].set(player.x, y + h * 0.95, player.z);
+  pts[2].set(player.x, y + h * 0.6, player.z).addScaledVector(occSide, 0.3); pts[3].set(player.x, y + h * 0.6, player.z).addScaledVector(occSide, -0.3);
   for (const oc of occluders) {
     let hit = false;
     if (!player.hidden) for (const p of pts) {
@@ -148,17 +173,13 @@ function updateOcclusion(dt) {
     const want = hit ? 0.3 : 1, o0 = oc.o;
     oc.o += Math.sign(want - oc.o) * Math.min(Math.abs(want - oc.o), dt / 0.2 * 0.7);
     if (oc.o === o0) continue;
-    const fading = oc.o < 0.999;
-    for (const m of oc.mats) {
-      if (m.transparent !== fading) { m.transparent = fading; m.depthWrite = !fading; m.needsUpdate = true; }
-      m.opacity = oc.o;
-    }
+    for (const m of oc.mats) m.opacity = oc.o;
   }
 }
 settled().then(() => {
   stripOverhead(world.group);
-  collectOccluders(world.group);
-  collectOccluders(doorGroup, o => { let p = o; while (p.parent && p.parent !== doorGroup) p = p.parent; return p; });   // 一扇门（两片门板）算一件
+  if (!Q.has('nooc')) collectOccluders(world.group);
+  if (!Q.has('nooc')) collectOccluders(doorGroup, o => { let p = o; while (p.parent && p.parent !== doorGroup) p = p.parent; return p; });   // 一扇门（两片门板）算一件
   mergeStatic(world.group);
 });
 
@@ -679,6 +700,10 @@ const doors = [], doorGroup = new THREE.Group(); scene.add(doorGroup);
         for (let k = 1; k <= 3; k++) panel(0.025, top, -s * (lw * k / 4), H - 0.05 - top / 2, frame, T + 0.01);   // 竖棂
         panel(lw, 0.035, -s * lw / 2, H - 0.05 - top, frame, T + 0.015);
         if (gate) for (let r = 1; r <= 3; r++) for (let k = 1; k <= 3; k++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), stud); b.position.set(-s * lw * k / 4, (H - top) * r / 4, T / 2 + 0.01); hinge.add(b); }   // 大门门钉
+        // 一扇门板的零件按材质并成一块（门板、框、门钉各一块），不然十几扇门几百个小方块各画一次
+        const parts = new Map();
+        for (const c of [...hinge.children]) { c.updateMatrix(); const gg = c.geometry.index ? c.geometry.toNonIndexed() : c.geometry.clone(); gg.applyMatrix4(c.matrix); if (!parts.has(c.material)) parts.set(c.material, []); parts.get(c.material).push(gg); hinge.remove(c); }
+        for (const [mat, list] of parts) { const mm = new THREE.Mesh(mergeGeometries(list), mat); mm.castShadow = true; hinge.add(mm); }
         leaves.push({ hinge, s });
       }
       // 关着时挡视线的那一块，开了挪走
@@ -861,7 +886,7 @@ renderer.setAnimationLoop(() => {
     if (!seen) n.tag.style.display = 'none';
     n.fig.root.visible = seen;
     if (n.fan.visible && !seen) n.fan.visible = false;
-    if (n.lantern) n.lantern.light.visible = seen;
+    if (n.lantern && !seen) n.lantern.light.intensity = 0;   // 不用 visible：灯的个数一变，所有材质都要重新编译，一卡一下
   }
   placeFigure(player, player.hug ? (player.hug > 0 ? 'hugR' : 'hugL') : player.running && player.moving ? 'dash' : 'sneak', player.moving, dt, actPose(dt));
   for (const f of world.tick) f(elapsed);
@@ -880,4 +905,4 @@ renderer.setAnimationLoop(() => {
   pipeline.render();
 });
 
-window.__game = { cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };
+window.__game = { occluders, renderer, cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };

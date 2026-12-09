@@ -11,6 +11,7 @@ const CB = { ANKLE: 0.07, KNEE: 0.2, HIP: 0.36, WAIST: 0.4, SHOULDER: 0.66, NECK
   ARM_Y: 0.19, LEG_Y: 0.085, ELBOW: 0.49, WRIST: 0.37, ARM_R: 0.058, LEG_R: 0.07, BODY: [0.34, 0.4] };
 // 眼睛样式（?eyes= 可以临时换着看）：bean 黑豆眼、beanhl 黑豆加一点高光（默认）、narrow 细长眼（小偷默认）。
 const EYES_Q = typeof location !== 'undefined' && new URLSearchParams(location.search).get('eyes'), EYES = EYES_Q || 'beanhl';
+const NOLINE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('noline');
 const EX = 0.082;   // 两眼离中线多远
 const surf = (x, dy) => Math.sqrt(Math.max(0, 0.09 - (x / 1.08) ** 2 - dy * dy));   // 脸面（半径 0.3、横向 1.08 倍的球）在 (x, dy) 处往前多少
 const SIZE = { child: 0.8, grandpa: 0.95, grandma: 0.93, mother: 0.98, father: 1 };
@@ -38,13 +39,16 @@ function add(g, geo, hex, x, y, z, o = {}) {
   if (o.ry) m.rotation.y = o.ry;
   if (o.rz) m.rotation.z = o.rz;
   m.castShadow = o.shadow !== false;
-  if (o.line !== false) { const l = new THREE.Mesh(geo, ink); l.castShadow = false; m.add(l); }
+  if (o.line !== false && !NOLINE) { const l = new THREE.Mesh(geo, ink); l.castShadow = false; m.add(l); }
   g.add(m);
   return m;
 }
-const sph = (g, r, x, y, z, hex, o) => add(g, new THREE.SphereGeometry(r, 28, 18), hex, x, y, z, o);
-const cap = (g, r, len, hex, o = {}) => add(g, new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 8, 18), hex, 0, -len / 2, 0, o);
-const cone = (g, rt, rb, h, x, y, z, hex, o) => add(g, new THREE.CylinderGeometry(rt, rb, h, 28), hex, x, y + h / 2, z, o);
+// 几何体按尺寸共用、面数按大小给：大头 24×16，小零件 10×7。七个人原来三十多万个三角形，现在几万。
+const geos = new Map();
+const geo = (key, make) => { if (!geos.has(key)) geos.set(key, make()); return geos.get(key); };
+const sph = (g, r, x, y, z, hex, o) => add(g, geo('s' + r, () => r > 0.15 ? new THREE.SphereGeometry(r, 24, 16) : r > 0.06 ? new THREE.SphereGeometry(r, 14, 10) : new THREE.SphereGeometry(r, 10, 7)), hex, x, y, z, o);
+const cap = (g, r, len, hex, o = {}) => add(g, geo('c' + r + ':' + len, () => new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 4, 10)), hex, 0, -len / 2, 0, o);
+const cone = (g, rt, rb, h, x, y, z, hex, o) => add(g, geo(`k${rt}:${rb}:${h}`, () => new THREE.CylinderGeometry(rt, rb, h, 18)), hex, x, y + h / 2, z, o);
 const bx = (g, w, h, d, x, y, z, hex, o) => add(g, new THREE.BoxGeometry(w, h, d), hex, x, y, z, o);
 
 export class Chibi {
