@@ -1,7 +1,7 @@
 // 程府夜盗：起家富户大院改成的潜入偷窃关。夜里溜进程府，避开打灯笼巡夜的家丁，别把睡着的一家人吵醒，
 // 偷走三样东西，从大门溜出去。碰撞、视线、躲柜子、追人的做法从夜里溜门搬来（geom.js、nav.js）。
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, mix, float, texture, uv, vec2, vec3, vec4, uniform, getViewPosition, positionWorld, dot, smoothstep } from 'three/tsl';
+import { pass, mrt, output, normalView, mix, float, texture, uv, vec2, vec3, vec4, uniform, getViewPosition, positionWorld, dot, smoothstep, max } from 'three/tsl';
 import { YAW, PITCH, TO_CAM } from '../view.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -26,13 +26,13 @@ const Q = new URLSearchParams(location.search);   // 调性能用的开关：?no
 const MAX_LAMPS = Q.has('lamps') ? +Q.get('lamps') : 6;   // 一屏也就一两间屋，离镜头最近的六盏够了；每多一盏，每个像素都要多算一遍
 
 // ---------------------------------------------------------------------------- 渲染
-const renderer = new THREE.WebGPURenderer({ antialias: true });
+const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: Q.has('webgl') });   // ?webgl：强制走 WebGL（无头测试用）
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.2;
+renderer.toneMappingExposure = 1.3;
 document.body.prepend(renderer.domElement);
 await renderer.init();
 
@@ -48,13 +48,15 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 // 卡通的蓝夜：整座院子看得清，只是罩一层冷蓝；屋里的灯、灯笼是暖色点缀。
-const hemi = new THREE.HemisphereLight('#94AAE6', '#454C78', 1.35);
+const hemi = new THREE.HemisphereLight('#9FB4EC', '#4E5682', 1.65);
 const moon = new THREE.DirectionalLight('#AFC2FF', 1.05);
 moon.castShadow = true;
 moon.shadow.mapSize.set(2048, 2048);
 Object.assign(moon.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 90 });   // 只罩屏幕看得到的那块，阴影图里少画东西，影子也更清楚
 moon.shadow.bias = -0.0005; moon.shadow.normalBias = 0.03; moon.shadow.radius = 3;
 scene.add(hemi, moon, moon.target);
+// 跟着小偷的一盏很淡的暖光：身边几米的地面、墙脚、门框看得清。
+const selfLight = new THREE.PointLight('#FFE9CC', 2.2, 5.5, 1.4); scene.add(selfLight);
 
 const pipeline = new THREE.RenderPipeline(renderer);
 const scenePass = pass(scene, cam);
@@ -70,7 +72,11 @@ const fogTexNode = texture(new THREE.DataTexture(new Uint8Array(4), 1, 1));
 const vpos = getViewPosition(uv(), scenePass.getTextureNode('depth').r, camProjInv);
 const wpos = camWorld.mul(vec4(vpos, 1)).xyz;
 const seen = fogTexNode.sample(vec2(wpos.x.sub(fogMap.x0).div(fogMap.w), float(1).sub(wpos.z.sub(fogMap.z0).div(fogMap.h)))).r;
-const col = mix(lit, vec3(0.027, 0.043, 0.094), float(1).sub(seen).mul(0.82));
+// 小偷身边一圈（约 4 米）总是看得清，没去过的屋子也只压暗一半：墙、门、家具的位置都认得出。
+const playerXZ = uniform(new THREE.Vector2());
+const near = float(1).sub(smoothstep(3.2, 5.2, wpos.xz.sub(playerXZ).length()));
+const seenV = max(seen, near);
+const col = mix(lit, vec3(0.05, 0.07, 0.13), float(1).sub(seenV).mul(0.55));
 const glow = Q.has('nobloom') ? null : bloom(col, 0.5, 0.5, 0.88);
 pipeline.outputNode = Q.has('nobloom') ? col : col.add(glow);
 
@@ -338,6 +344,8 @@ function updateCamera(dt) {
   cam.updateMatrixWorld(); camWorld.value.copy(cam.matrixWorld); camProjInv.value.copy(cam.projectionMatrixInverse);
   cam.zoom += (camState.zoom - cam.zoom) * (1 - Math.exp(-dt * 8)); cam.updateProjectionMatrix();
   moon.target.position.copy(camState.target);
+  playerXZ.value.set(player.x, player.z);
+  selfLight.position.set(player.x, player.gy + 1.8, player.z);
   moon.position.set(camState.target.x - 14, 26, camState.target.z - 18);
   placeLamps(camState.target);
 }
@@ -820,6 +828,7 @@ function stepFog(dt) {
 function revealed(x, z) {
   const i = Math.floor((x - fog.x0) / FC), j = Math.floor((z - fog.z0) / FC);
   const c = fog.cells[j * fog.nx + i];
+  if (Math.hypot(x - player.x, z - player.z) < 4.2) return true;   // 身边一圈总看得见
   return c ? c.v > 0.5 : true;
 }
 // 暗处的东西藏起来，亮开以后再露面。
@@ -847,6 +856,7 @@ function actPose(dt) {
   a.t += dt;
   const crouch = { thighL: -0.95, thighR: -0.95, kneeL: 1.65, kneeR: 1.65, lean: 0.55, head: -0.3 };
   if (a.kind === 'snatch') {
+    if (a.t > 0.17 && !a.held) { a.held = true; player.fig.j.elbowR.attach(a.l.mesh); a.l.mesh.position.set(0, -0.32, 0.06); a.l.mesh.scale.setScalar(0.7); }   // 抓到手里
     if (a.t > 0.3 && !a.stuffed) { a.stuffed = true; a.l.mesh.visible = false; player.sack.scale.setScalar(0.7 + 0.15 * player.loot.length); }
     if (a.t > 0.65) { player.act = null; return null; }
     return a.t < 0.3

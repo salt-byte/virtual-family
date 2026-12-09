@@ -39,7 +39,7 @@ canvas { display: block; }
 .ntag.zz i { background: #9FB8FF; left: calc(50% - 17px); height: 5px; max-width: 34px; }
 
 #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(8, 10, 20, .62); cursor: pointer; }
-#overlay[hidden] { display: none; }
+#overlay[hidden], [hidden] { display: none !important; }
 #overlay .panel { background: var(--cream); border: 4px solid var(--wood); border-radius: 20px; padding: 26px 34px; max-width: 520px; text-align: center; box-shadow: 0 6px 0 rgba(0,0,0,.35); }
 #ovTitle { margin: 0 0 10px; font-family: 'ZCOOL KuaiLe', sans-serif; font-weight: normal; font-size: 40px; }
 #ovBody { font-size: 15px; line-height: 1.8; }
