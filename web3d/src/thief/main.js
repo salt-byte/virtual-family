@@ -921,4 +921,4 @@ renderer.setAnimationLoop(() => {
   pipeline.render();
 });
 
-window.__game = { occluders, renderer, cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };
+window.__game = { dbg: { ROOMS, WALL_RUNS, SOLIDS, STATIONS, SLEEPERS, LOOT, HIDES, EXIT, START }, occluders, renderer, cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };
