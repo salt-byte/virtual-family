@@ -5,10 +5,10 @@ import { pass, mrt, output, normalView, mix, float, texture, uv, vec2, vec3, vec
 import { YAW, PITCH, TO_CAM } from '../view.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { buildHouse } from '../house.js';
+import { buildHouse, floorAt } from '../house.js';
 import { qijia } from '../theme-qijia.js';
 import { Figure } from '../people.js';
-import { groundY, ROOMS } from '../plan.js';
+import { groundY, ROOMS, WALLS } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
 import { mergeStatic } from '../merge.js';
@@ -112,7 +112,7 @@ function cutaway(root) {
   const done = new Set();
   root.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (!done.has(m)) { done.add(m); m.maskNode = cutKeep; m.needsUpdate = true; } });
 }
-settled().then(() => { stripOverhead(world.group); mergeStatic(world.group); cutaway(world.group); });
+settled().then(() => { stripOverhead(world.group); mergeStatic(world.group); cutaway(world.group); cutaway(doorGroup); });
 
 // 屋里的灯比真光源多：固定几个真光源，跟着小偷挪到离他最近的那几盏灯上。
 const allLamps = world.lamps.map(l => ({ ...l, p: l.parent.localToWorld(new THREE.Vector3(l.x, l.y, l.z)) }));
@@ -605,6 +605,71 @@ const CAP_Y = 3.95, caps = new THREE.Group();   // 2.5D 看得见墙本身，浮
   }
 }
 
+// ---------------------------------------------------------------------------- 门
+// 每个门洞装两扇木门（大门更高更宽）：深色门板、浅色门框，上半截一排竖棂，斜着看也认得出是门。
+// 人（小偷、醒着的家丁和家里人）走到一米以内门往外推开，走过去一会儿再合上；转 0.3 秒，门轴在门框上。
+// 关着的门挡视线，开着不挡。小偷推门会「吱」一声，传两米半，睡着的人离得近会翻身。
+const doors = [], doorGroup = new THREE.Group(); scene.add(doorGroup);
+{
+  const wood = new THREE.MeshStandardNodeMaterial({ color: '#4A2C1A', roughness: 0.75 });
+  const frame = new THREE.MeshStandardNodeMaterial({ color: '#B98A55', roughness: 0.7 });
+  const stud = new THREE.MeshStandardNodeMaterial({ color: '#D9B36A', roughness: 0.4, metalness: 0.5 });
+  for (const w of WALLS) {
+    if (w.style === 'fence') continue;
+    for (const [d0, d1] of w.doors) {
+      const m = (d0 + d1) / 2, width = d1 - d0, gate = w.style === 'yard';
+      const [cx, cz] = w.axis === 'x' ? [w.at, m] : [m, w.at];
+      const fy = Math.max(floorAt(cx + (w.axis === 'x' ? 0.3 : 0), cz + (w.axis === 'z' ? 0.3 : 0)), floorAt(cx - (w.axis === 'x' ? 0.3 : 0), cz - (w.axis === 'z' ? 0.3 : 0)));
+      const H = Math.max(0.85, (theme.wallHeights?.[w.style] ?? w.h ?? (w.tall ? 3.0 : 0.55)) - 0.05);
+      const g = new THREE.Group(); g.position.set(cx, fy, cz); g.rotation.y = w.axis === 'x' ? Math.PI / 2 : 0; doorGroup.add(g);   // 本地 x 顺着墙
+      const leaves = [];
+      for (const s of [-1, 1]) {
+        const hinge = new THREE.Group(); hinge.position.set(s * width / 2, 0, 0); g.add(hinge);
+        const lw = width / 2 - 0.02, T = gate ? 0.09 : 0.06;
+        const panel = (bw, bh, bx, by, mat, d = T) => { const b = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, d), mat); b.position.set(bx, by, 0); b.castShadow = true; hinge.add(b); return b; };
+        panel(lw, H, -s * lw / 2, H / 2, wood);                                   // 门板
+        panel(lw, 0.05, -s * lw / 2, H - 0.025, frame, T + 0.02);                 // 上下框、外侧竖框
+        panel(lw, 0.05, -s * lw / 2, 0.06, frame, T + 0.02);
+        panel(0.05, H, -s * 0.025, H / 2, frame, T + 0.02);
+        const top = Math.max(0.3, H * 0.35);
+        for (let k = 1; k <= 3; k++) panel(0.025, top, -s * (lw * k / 4), H - 0.05 - top / 2, frame, T + 0.01);   // 竖棂
+        panel(lw, 0.035, -s * lw / 2, H - 0.05 - top, frame, T + 0.015);
+        if (gate) for (let r = 1; r <= 3; r++) for (let k = 1; k <= 3; k++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), stud); b.position.set(-s * lw * k / 4, (H - top) * r / 4, T / 2 + 0.01); hinge.add(b); }   // 大门门钉
+        leaves.push({ hinge, s });
+      }
+      // 关着时挡视线的那一块，开了挪走
+      const sight = w.axis === 'x' ? { x0: w.at - 0.06, x1: w.at + 0.06, z0: d0, z1: d1 } : { x0: d0, x1: d1, z0: w.at - 0.06, z1: w.at + 0.06 };
+      SIGHT.push(sight);
+      doors.push({ w, cx, cz, d0, d1, axis: w.axis, leaves, open: 0, swing: 1, hold: 0, sight, closed: { ...sight }, gate });
+    }
+  }
+}
+const FAR_BOX = { x0: -999, x1: -998, z0: -999, z1: -998 };
+function updateDoors(dt) {
+  const movers = [player, ...npcs.filter(n => n.mode !== 'sleep' && n.mode !== 'lie')];
+  for (const d of doors) {
+    let who = null;
+    for (const m of movers) {
+      if (m === player && player.hidden) continue;
+      const along = d.axis === 'x' ? m.z : m.x, across = d.axis === 'x' ? m.x - d.cx : m.z - d.cz;
+      const off = Math.max(d.d0 - along, along - d.d1, 0);
+      if (Math.hypot(off, across) < 1.0) { who = { m, across }; break; }
+    }
+    if (who) {
+      if (d.open < 0.05) {
+        d.swing = who.across > 0 ? -1 : 1;   // 往离人远的那边推
+        if (who.m === player) noise({ x: d.cx, z: d.cz }, d.gate ? 3.5 : 2.5, 0.35);
+      }
+      d.hold = 0.6;
+    } else d.hold -= dt;
+    const want = d.hold > 0 ? 1 : 0;
+    d.open += Math.sign(want - d.open) * Math.min(Math.abs(want - d.open), dt / 0.3);
+    const e = d.open * d.open * (3 - 2 * d.open);
+    for (const l of d.leaves) l.hinge.rotation.y = l.s * d.swing * e * 1.45;
+    Object.assign(d.sight, d.open > 0.4 ? FAR_BOX : d.closed);
+  }
+}
+
 // ---------------------------------------------------------------------------- 巡逻路线
 const patrolDots = [];
 // 地上一串均匀的小点标出家丁走的路。哪儿停、哪儿回头不标，得自己看他走两圈摸出来。
@@ -735,6 +800,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
   if (state === 'play') updatePlayer(dt);
+  updateDoors(dt);
   revealAround(player.x, player.z); stepFog(dt); hideInDark();
   for (const n of npcs) {
     if (state === 'play') updateNpc(n, dt);

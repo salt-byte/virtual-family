@@ -7,6 +7,29 @@ const C = SITE.compoundRect;   // 院墙围起来的那块：x 11.9–47.6，z 6
 // 能走的地：院墙里面，加大门外一条路。
 export const BOUNDS = { x0: C.x0 - 0.6, z0: C.z0 - 0.6, x1: C.x1 + 0.6, z1: C.z1 + 3.2 };
 
+// ---------------------------------------------------------------------------- 门洞加宽
+// 起家的门洞 0.7 米，放大了的小偷和家丁挤不过去。这一关里（只在这个页面的内存里，不动起家的数据）把门洞往两边撑开：
+// 屋门 1.3 米、堂屋正门 1.6 米、大门 2.2 米；撑的时候离横着接过来的墙至少留 0.35 米，不和别的门洞叠上。
+const DOOR_W = (w, d0, d1) => w.style === 'yard' ? 2.2 : d1 - d0 > 1.2 ? 1.6 : 1.3;
+for (const w of WALLS) {
+  // 和这道墙相接、方向垂直的墙，在这道墙上的位置
+  const cross = WALLS.filter(o => o.axis !== w.axis && o.from <= w.at + 0.25 && o.to >= w.at - 0.25 && o.at > w.from && o.at < w.to).map(o => o.at);
+  const doors = [...w.doors].sort((a, b) => a[0] - b[0]);
+  doors.forEach((d, i) => {
+    const want = DOOR_W(w, d[0], d[1]);
+    if (d[1] - d[0] >= want) return;
+    const m = (d[0] + d[1]) / 2;
+    let lo = w.from + 0.35, hi = w.to - 0.35;
+    for (const c of cross) { if (c <= d[0]) lo = Math.max(lo, c + 0.35); if (c >= d[1]) hi = Math.min(hi, c - 0.35); }
+    if (i > 0) lo = Math.max(lo, doors[i - 1][1] + 0.4);
+    if (i < doors.length - 1) hi = Math.min(hi, doors[i + 1][0] - 0.4);
+    let a = m - want / 2, b = m + want / 2;
+    if (a < lo) { b += lo - a; a = lo; }
+    if (b > hi) { a -= b - hi; b = hi; }
+    d[0] = Math.max(a, lo, Math.min(d[0], lo)); d[1] = Math.min(b, Math.max(hi, d[1]));
+  });
+}
+
 // ---------------------------------------------------------------------------- 墙
 // 屋墙（tall / low）在游戏里都是整面墙：low 只是为了镜头看得进屋画矮了。院墙也挡视线；篱笆只挡人。
 export const SOLIDS = [], SIGHT = [];
