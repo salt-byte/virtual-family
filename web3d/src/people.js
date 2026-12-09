@@ -94,7 +94,9 @@ export class Figure {
       const sh = new THREE.Group(); sh.position.set(s * B.ARM_Y, B.SHOULDER - 0.02 - B.HIP, 0); torso.add(sh);
       const upper = B.SHOULDER - 0.02 - B.ELBOW;
       limb(sh, B.ARM_R, upper + B.ARM_R, k.top);
+      ball(sh, B.ARM_R * 1.4, -s * 0.012, 0, 0, k.top);   // 肩头：胳膊往外张多大，这一团都把它和身子连着
       const el = new THREE.Group(); el.position.y = -upper; sh.add(el);
+      ball(el, B.ARM_R * 1.02, 0, 0, 0, k.top);             // 肘弯，弯得再狠也不露缝
       const fore = B.ELBOW - B.WRIST;
       limb(el, B.ARM_R * 0.95, fore + 0.02, k.top);
       cyl(el, B.ARM_R + 0.012, 0.06, 0, -fore - 0.01, 0, k.trim);
@@ -171,7 +173,7 @@ export class Figure {
         t.lean = 0.62; t.head = -0.45; t.headY = 0.6 * Math.sin(ph * 0.5);
         t.thighL = -0.45 - 0.7 * held; t.thighR = -0.45 + 0.7 * held;
         t.kneeL = 0.7 + 0.9 * Math.max(0, held); t.kneeR = 0.7 + 0.9 * Math.max(0, -held);   // 往前迈的那条腿膝盖抬高
-        t.armLz = 1.15; t.armRz = -1.15; t.armL = -0.35 + 0.3 * held; t.armR = -0.35 - 0.3 * held;
+        t.armLz = 0.8; t.armRz = -0.8; t.armL = -0.35 + 0.3 * held; t.armR = -0.35 - 0.3 * held;
         t.elbowL = t.elbowR = -1.25;
         t.side = 0.16 * held; t.twist = 0.12 * held;
       } else {                  // 站住：蹲得更低，两手缩在胸前，头一左一右地瞄；隔一阵竖一根手指在嘴边「嘘」
