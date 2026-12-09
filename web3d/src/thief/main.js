@@ -156,8 +156,13 @@ const player = {
   fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#283049', trim: '#283049', collar: '#D8CDB4', belt: '#C0392B', bottom: '#20263A', leggings: '#C9BEA6', shoe: '#111', hairStyle: 'wrap', wrap: '#1C2236', wrapTie: '#C0392B', mask: '#1C2236' } }, 1.25),
 };
 {
-  const g = new THREE.Group(); g.position.set(0, 0.05, -0.2); player.fig.j.torso.add(g);
-  ball(g, 0.2, 0, -0.05, 0, '#B88A4E', { s: [1, 1.15, 0.8] }); player.sack = g; g.scale.setScalar(0.6);   // 浅色布袋一直背着，偷到东西鼓起来
+  // 包袱：一块赭黄布兜起来，四角在顶上扎个结，斜背在右后肩；扁一点、偏一边，从上往下看不会当成脑袋。偷到东西鼓起来。
+  const g = new THREE.Group(); g.position.set(0.1, 0.26, -0.2); g.rotation.z = -0.35; player.fig.j.torso.add(g);
+  ball(g, 0.2, 0, -0.05, 0, '#8E6A34', { s: [1.15, 0.85, 0.7] });
+  torus(g, 0.155, 0.014, 0, 0.0, 0, '#4E3418', { s: [1.15, 1, 0.75] }).rotation.x = Math.PI / 2;   // 扎口的绳
+  ball(g, 0.055, 0, 0.12, 0, '#7A5A2A');                                                            // 顶上的结
+  for (const s of [-1, 1]) box(g, 0.07, 0.035, 0.03, s * 0.065, 0.15, 0, '#7A5A2A', { round: 0.012 }).rotation.z = s * 0.7;   // 结的两只角
+  player.sack = g; g.scale.setScalar(0.7);
   // 脚下一圈淡光圈：一身黑在夜里也认得出自己在哪。
   const ring = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicNodeMaterial({ color: '#BFE0FF', transparent: true, opacity: 0.35, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.renderOrder = 2; player.fig.root.add(ring);
@@ -676,7 +681,7 @@ function actPose(dt) {
   a.t += dt;
   const crouch = { thighL: -0.95, thighR: -0.95, kneeL: 1.65, kneeR: 1.65, lean: 0.55, head: -0.3 };
   if (a.kind === 'snatch') {
-    if (a.t > 0.3 && !a.stuffed) { a.stuffed = true; a.l.mesh.visible = false; player.sack.scale.setScalar(0.6 + 0.18 * player.loot.length); }
+    if (a.t > 0.3 && !a.stuffed) { a.stuffed = true; a.l.mesh.visible = false; player.sack.scale.setScalar(0.7 + 0.15 * player.loot.length); }
     if (a.t > 0.65) { player.act = null; return null; }
     return a.t < 0.3
       ? { ...crouch, lean: 0.85, armR: -1.55, elbowR: -0.1, armRz: -0.1, armL: -0.6, elbowL: -1.4, armLz: 0.6 }
