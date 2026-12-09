@@ -29,7 +29,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.toneMappingExposure = 1.2;
 document.body.prepend(renderer.domElement);
 await renderer.init();
 
@@ -44,13 +44,13 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-// 夜里：天光压暗偏蓝，月光从西北斜照，屋里的灯、灯笼是主光。
-const hemi = new THREE.HemisphereLight('#7C8FC8', '#2A2A40', 0.55);
-const moon = new THREE.DirectionalLight('#9FB2E8', 0.55);
+// 卡通的蓝夜：整座院子看得清，只是罩一层冷蓝；屋里的灯、灯笼是暖色点缀。
+const hemi = new THREE.HemisphereLight('#94AAE6', '#454C78', 1.35);
+const moon = new THREE.DirectionalLight('#AFC2FF', 1.05);
 moon.castShadow = true;
 moon.shadow.mapSize.set(2048, 2048);
 Object.assign(moon.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 90 });
-moon.shadow.bias = -0.0005; moon.shadow.normalBias = 0.03;
+moon.shadow.bias = -0.0005; moon.shadow.normalBias = 0.03; moon.shadow.radius = 3;
 scene.add(hemi, moon, moon.target);
 
 const pipeline = new THREE.RenderPipeline(renderer);
@@ -59,8 +59,8 @@ scenePass.setMRT(mrt({ output, normal: normalView }));
 const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), cam);
 aoPass.resolutionScale = 0.5;
 aoPass.radius.value = 0.6; aoPass.distanceExponent.value = 1.2; aoPass.scale.value = 1.3;
-const col = scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.85));
-const glow = bloom(col, 0.9, 0.5, 0.82);
+const col = scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.6));
+const glow = bloom(col, 0.5, 0.5, 0.88);
 pipeline.outputNode = col.add(glow);
 
 // ---------------------------------------------------------------------------- 宅院
@@ -69,7 +69,7 @@ const world = buildHouse(theme);
 scene.add(world.group);
 world.group.updateMatrixWorld(true);
 texturize(world);
-scene.background = new THREE.Color(theme.sky?.night ?? '#141a2e');
+scene.background = new THREE.Color('#2A3558');
 for (const g of theme.glows) g.emissiveIntensity = 2.6;
 settled().then(() => mergeStatic(world.group));
 
@@ -107,6 +107,9 @@ const player = {
   ball(g, 0.2, 0, 0.0, 0, '#8E7A58', { s: [1, 1.15, 0.8] }); player.sack = g; g.visible = false;
   // 蒙面巾
   box(player.fig.j.neck, 0.36, 0.1, 0.34, 0, 0.18, 0.03, '#1A1A1E', { round: 0.04 });
+  // 脚下一圈淡光圈：一身黑在夜里也认得出自己在哪。
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicNodeMaterial({ color: '#BFE0FF', transparent: true, opacity: 0.35, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.renderOrder = 2; player.fig.root.add(ring);
 }
 
 // 视野扇形：贴着地面画，碰到墙和高家具就截断。
@@ -116,8 +119,13 @@ function makeFan() {
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((FAN_RAYS + 1) * 3), 3));
   const idx = []; for (let i = 1; i < FAN_RAYS; i++) idx.push(0, i, i + 1);
   geo.setIndex(idx);
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicNodeMaterial({ color: '#FFE08A', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicNodeMaterial({ color: '#FFC94A', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
   m.frustumCulled = false; m.renderOrder = 3; scene.add(m);
+  // 扇形描一圈亮边：和扇面共用同一组顶点，按顺序连起来正好是圆心→弧→圆心。
+  const eg = new THREE.BufferGeometry(); eg.setAttribute('position', geo.attributes.position);
+  eg.setIndex([...Array(FAN_RAYS + 1).keys(), 0]);
+  m.edge = new THREE.Line(eg, new THREE.LineBasicNodeMaterial({ color: '#FFF4C8', transparent: true, opacity: 0.85, depthWrite: false }));
+  m.edge.frustumCulled = false; m.edge.renderOrder = 4; m.add(m.edge);
   return m;
 }
 
@@ -438,8 +446,9 @@ function updateSight(n, dt) {
     if (n.suspicion >= 1) { n.last = { x: player.x, z: player.z }; n.wasVisible = true; startChase(n); }
   }
   const s = n.mode === 'chase' || n.mode === 'search' ? 1 : Math.min(1, n.suspicion);
-  n.fan.material.color.setRGB(1, 0.88 - 0.7 * s, 0.54 - 0.54 * s);
-  n.fan.material.opacity = 0.2 + 0.25 * s;
+  n.fan.material.color.setRGB(1, 0.79 - 0.6 * s, 0.29 - 0.29 * s);
+  n.fan.material.opacity = 0.35 + 0.25 * s;
+  n.fan.edge.material.color.setRGB(1, 0.96 - 0.6 * s, 0.78 - 0.6 * s);
 }
 
 // ---------------------------------------------------------------------------- 摆人
