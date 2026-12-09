@@ -7,13 +7,13 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { buildHouse } from '../house.js';
 import { qijia } from '../theme-qijia.js';
 import { Figure } from '../people.js';
-import { groundY } from '../plan.js';
+import { groundY, ROOMS } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
 import { mergeStatic } from '../merge.js';
-import { YAW } from '../view.js';
-// 俯视：差不多从头顶正上方往下看（起家主画面是 40°，这里 74°）。
-const PITCH = 74 * Math.PI / 180;
+// 俯视：从头顶正上方往下看（起家主画面是 40°，这里 86°）。
+const PITCH = 86 * Math.PI / 180;
+const YAW = 0;   // 正北朝上，墙和屏幕边对齐（起家主画面偏 14°，俯视时房间会歪）
 import { box, cyl, ball, torus } from '../kit.js';
 import { BOUNDS, SOLIDS, SIGHT, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
 import { move, castRay, lineOfSight, angleDiff } from './geom.js';
@@ -180,7 +180,7 @@ for (const def of GUARDS) {
   const p0 = def.route[0];
   const fig = addFigure({ id: def.id, name: def.name, body: 'father', look: def.look });
   const n = { kind: 'guard', def, name: def.name, fig, x: p0.x, z: p0.z, face: p0.face ?? 0, base: p0.face ?? 0, gy: 0, ph: 0,
-    mode: 'route', leg: 0, wait: p0.wait ?? 0, t: Math.random() * 5, path: [], suspicion: 0, range: 7, half: 0.72, speed: def.speed };
+    mode: 'route', leg: 0, wait: p0.wait ?? 0, t: 0, path: [], suspicion: 0, range: 7, half: 0.72, speed: def.speed };
   n.lantern = makeLantern(fig);
   // 路线点之间用找路连起来，免得穿过家具
   n.legs = def.route.map((p, i) => { const q = def.route[(i + 1) % def.route.length]; return nav.findPath(p, q) ?? [q]; });
@@ -225,7 +225,8 @@ const hides = HIDES.map(h => {
 });
 
 // ---------------------------------------------------------------------------- 镜头：跟着小偷，拖动转，滚轮远近
-const camState = { yaw: YAW, zoom: 2.6, target: new THREE.Vector3(START.x, 0, START.z) };
+// 镜头贴近：一屏差不多一间屋带一点隔壁，人在屏幕上约十分之一高。
+const camState = { yaw: YAW, zoom: 3.2, target: new THREE.Vector3(START.x, 0, START.z) };
 let drag = null;
 renderer.domElement.addEventListener('pointerdown', e => { drag = e.clientX; renderer.domElement.setPointerCapture(e.pointerId); });
 renderer.domElement.addEventListener('pointermove', e => {
@@ -234,13 +235,15 @@ renderer.domElement.addEventListener('pointermove', e => {
   drag = e.clientX;
 });
 addEventListener('pointerup', () => (drag = null));
-renderer.domElement.addEventListener('wheel', e => { camState.zoom = Math.min(6, Math.max(1.4, camState.zoom * (1 - e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
+renderer.domElement.addEventListener('wheel', e => { camState.zoom = Math.min(5, Math.max(2, camState.zoom * (1 - e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
 const off = new THREE.Vector3();
 function updateCamera(dt) {
   camState.target.lerp(new THREE.Vector3(player.x, player.gy, player.z), 1 - Math.exp(-dt * 6));
   off.set(Math.cos(PITCH) * Math.sin(camState.yaw), Math.sin(PITCH), Math.cos(PITCH) * Math.cos(camState.yaw)).multiplyScalar(45);
   cam.position.copy(camState.target).add(off);
   cam.lookAt(camState.target);
+  const lean = FOG_Y / Math.tan(PITCH);
+  fog.g.position.set(Math.sin(camState.yaw) * lean, 0, Math.cos(camState.yaw) * lean);
   cam.zoom += (camState.zoom - cam.zoom) * (1 - Math.exp(-dt * 8)); cam.updateProjectionMatrix();
   moon.target.position.copy(camState.target);
   moon.position.set(camState.target.x - 14, 26, camState.target.z - 18);
@@ -515,12 +518,74 @@ function placeTag(n) {
   n.tag.style.display = text ? '' : 'none';
 }
 
+// ---------------------------------------------------------------------------- 巡逻路线
+// 地上一串小点标出家丁走的路，停下张望的地方一个大红点。路线每圈一样，看两圈就摸得清空当。
+{
+  const pts = [], stops = [];
+  for (const n of npcs) if (n.kind === 'guard') {
+    for (const p of n.def.route) if (p.wait) stops.push(p);
+    n.def.route.forEach((p, i) => {
+      let a = p;
+      for (const q of n.legs[i]) {
+        const d = Math.hypot(q.x - a.x, q.z - a.z);
+        for (let t = 0.45; t < d; t += 0.45) pts.push({ x: a.x + (q.x - a.x) * t / d, z: a.z + (q.z - a.z) * t / d });
+        a = q;
+      }
+    });
+  }
+  const dots = (list, r, color, op) => {
+    const im = new THREE.InstancedMesh(new THREE.CircleGeometry(r, 16), new THREE.MeshBasicNodeMaterial({ color, transparent: true, opacity: op, depthWrite: false }), list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), one = new THREE.Vector3(1, 1, 1);
+    list.forEach((p, i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, groundY(p.x, p.z) + 0.04, p.z), q, one)));
+    im.renderOrder = 2; scene.add(im);
+  };
+  dots(pts, 0.055, '#FFE7A0', 0.6);
+  dots(stops, 0.17, '#E04A3A', 0.85);
+}
+
+// ---------------------------------------------------------------------------- 关灯：没去过的地方是黑的
+// 院子上空铺一层黑格子，盖住底下所有东西（家具、家丁、视野、赃物）。走进哪间屋（院子各块也算一间），
+// 整间亮开、不再盖回去；不属于任何一间的地方（大门外、夹道）按小偷身边一圈亮开。
+// 黑格子悬在 FOG_Y 高处，镜头不是完全垂直，所以整层往镜头那边挪一点，正好对上地面的格子。
+const FOG_Y = 4, FC = 0.7;
+const zoneRooms = ROOMS.filter(rm => !rm.outside);
+const fog = (() => {
+  const x0 = BOUNDS.x0 - 3, z0 = BOUNDS.z0 - 3, nx = Math.ceil((BOUNDS.x1 - BOUNDS.x0 + 6) / FC), nz = Math.ceil((BOUNDS.z1 - BOUNDS.z0 + 6) / FC);
+  const cells = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const x = x0 + (i + 0.5) * FC, z = z0 + (j + 0.5) * FC;
+    cells.push({ x, z, room: zoneRooms.find(rm => x >= rm.x0 && x < rm.x1 && z >= rm.z0 && z < rm.z1)?.id ?? null, open: false });
+  }
+  const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(FC + 0.02, FC + 0.02), new THREE.MeshBasicNodeMaterial({ color: '#04050A' }), cells.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), one = new THREE.Vector3(1, 1, 1);
+  cells.forEach((c, i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(c.x, FOG_Y, c.z), q, one)));
+  im.renderOrder = 10; im.frustumCulled = false;
+  const g = new THREE.Group(); g.add(im); scene.add(g);
+  return { g, im, cells, x0, z0, nz, rooms: new Set() };
+})();
+function revealAround(x, z) {
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const inRooms = zoneRooms.filter(rm => x > rm.x0 - 0.35 && x < rm.x1 + 0.35 && z > rm.z0 - 0.35 && z < rm.z1 + 0.35).map(rm => rm.id);
+  let changed = false;
+  fog.cells.forEach((c, i) => {
+    if (c.open) return;
+    if (c.room ? inRooms.includes(c.room) : Math.hypot(c.x - x, c.z - z) < 4) { c.open = true; fog.im.setMatrixAt(i, zero); changed = true; }
+  });
+  if (changed) fog.im.instanceMatrix.needsUpdate = true;
+}
+function revealed(x, z) {
+  const i = Math.floor((x - fog.x0) / FC), j = Math.floor((z - fog.z0) / FC);
+  return fog.cells[i * fog.nz + j]?.open ?? true;
+}
+revealAround(player.x, player.z);
+
 // ---------------------------------------------------------------------------- 主循环
 let last = performance.now(), elapsed = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
   if (state === 'play') updatePlayer(dt);
+  revealAround(player.x, player.z);
   for (const n of npcs) {
     if (state === 'play') updateNpc(n, dt);
     updateSight(n, dt);
@@ -531,6 +596,9 @@ renderer.setAnimationLoop(() => {
       n.lantern.light.intensity = 5 + Math.sin(elapsed * 7 + n.ph) * 0.4;
     }
     placeTag(n);
+    const seen = revealed(n.x, n.z);
+    if (!seen) n.tag.style.display = 'none';
+    if (n.lantern) n.lantern.light.visible = seen;
   }
   placeFigure(player, 'stand', player.moving, dt);
   for (const f of world.tick) f(elapsed);
