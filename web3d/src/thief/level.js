@@ -105,7 +105,7 @@ const find = (room, model) => STATIONS.find(s => s.room === room && s.model === 
 const LOOT_DEFS = [
   { id: 'jewel', name: '首饰匣', where: '正房梳妆台上', st: find('bedroom', 'qj_dresser'), y: 0.95, value: 120, look: 'box' },
   { id: 'censer', name: '鎏金香炉', where: '堂屋长案上', st: find('hall', 'qj_long_altar'), y: 1.0, value: 80, look: 'censer' },
-  { id: 'ruyi', name: '玉如意', where: '书房多宝格上', st: find('study', 'qj_curio_shelf'), y: 1.1, value: 150, look: 'ruyi' },
+  { id: 'ruyi', name: '玉如意', where: '书房书案上', st: find('study', 'qj_study_desk'), y: 0.84, value: 150, look: 'ruyi' },
 ];
 export const LOOT = LOOT_DEFS.map(d => {
   const at = front(d.st, 0.3);

@@ -31,7 +31,7 @@ const plain = hex => { if (!flat.has(hex)) flat.set(hex, new THREE.MeshBasicNode
 const ink = new THREE.MeshBasicNodeMaterial({ color: '#1C1622', side: THREE.BackSide });
 ink.positionNode = positionLocal.add(normalLocal.mul(0.016));
 
-function add(g, geo, hex, x, y, z, o = {}) {
+export function add(g, geo, hex, x, y, z, o = {}) {
   const m = new THREE.Mesh(geo, o.plain ? plain(hex) : toon(hex));
   m.position.set(x, y, z);
   if (o.s) m.scale.set(...o.s);

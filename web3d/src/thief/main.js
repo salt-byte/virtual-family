@@ -8,6 +8,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { buildHouse, floorAt } from '../house.js';
 import { qijia } from '../theme-qijia.js';
 import { Chibi } from './chibi.js';
+import { buildLoot } from './loot.js';
 import { groundY, ROOMS, WALLS, STATIONS } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
@@ -309,11 +310,9 @@ const loot = LOOT.map(l => {
   const g = new THREE.Group();
   const gy = groundY(l.x, l.z) + 0.08;
   g.position.set(l.x, gy + l.y, l.z); g.rotation.y = l.face;
-  if (l.look === 'box') { box(g, 0.26, 0.14, 0.18, 0, 0, 0, '#7A2E28', { round: 0.02, glow: 0.25 }); box(g, 0.28, 0.03, 0.2, 0, 0.14, 0, '#C9A35A', { round: 0.01, m: 0.8, r: 0.3, glow: 0.4 }); }
-  if (l.look === 'censer') { cyl(g, 0.12, 0.16, 0, 0, 0, '#D4A64A', { rb: 0.09, m: 0.9, r: 0.3, glow: 0.5 }); for (const s of [-1, 1]) torus(g, 0.035, 0.01, s * 0.13, 0.13, 0, '#D4A64A', { m: 0.9, r: 0.3 }); }
-  if (l.look === 'ruyi') { box(g, 0.34, 0.03, 0.05, 0, 0.02, 0, '#8FD3B0', { round: 0.015, r: 0.2, glow: 0.5, glowColor: '#5FC39A' }); ball(g, 0.06, -0.17, 0.04, 0, '#8FD3B0', { s: [1, 0.5, 1.2], glow: 0.5, glowColor: '#5FC39A' }); }
+  g.add(buildLoot(l.look));
   scene.add(g);
-  const ring = goldRing(); ring.position.set(l.reach.x, groundY(l.reach.x, l.reach.z) + 0.1, l.reach.z); scene.add(ring);
+  const ring = goldRing(); ring.visible = false;   // 地上的金圈不要了，东西本身会闪
   return { ...l, mesh: g, ring, taken: false };
 });
 const exitRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.66, 48), new THREE.MeshBasicNodeMaterial({ color: '#66FF99', transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
@@ -837,7 +836,7 @@ function hideInDark() {
     });
     if (changed) im.instanceMatrix.needsUpdate = true;
   }
-  for (const l of loot) if (!l.taken) { const on = revealed(l.x, l.z); l.mesh.visible = on; l.ring.visible = on; }
+  for (const l of loot) if (!l.taken) l.mesh.visible = revealed(l.reach.x, l.reach.z);   // 按站着拿的地方算：东西贴着后墙，那一格常常算不进屋里
 }
 revealAround(player.x, player.z);
 
@@ -906,7 +905,7 @@ renderer.setAnimationLoop(() => {
   }
   placeFigure(player, player.hug ? (player.hug > 0 ? 'hugR' : 'hugL') : player.running && player.moving ? 'dash' : 'sneak', player.moving, dt, actPose(dt));
   for (const f of world.tick) f(elapsed);
-  for (const l of loot) if (!l.taken) l.ring.scale.setScalar(1 + 0.12 * Math.sin(elapsed * 4));
+  for (const l of loot) if (!l.taken && l.mesh.visible) l.mesh.children[0].userData.tick(elapsed, cam);
   exitRing.material.opacity = 0.5 + 0.3 * Math.sin(elapsed * 3);
   for (const h of hides) h.ring.material.opacity = Math.hypot(h.x - player.x, h.z - player.z) < 2.5 ? 0.7 : 0.18;
 
