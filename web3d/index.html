@@ -3,28 +3,29 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>起家 · three.js 试点</title>
+  <title>起家 · 程府夜盗</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&family=Noto+Sans+SC:wght@400;600&display=swap" rel="stylesheet" />
-  <script type="module" crossorigin src="/virtual-family/web3d/assets/index-CsipNIRA.js"></script>
-  <link rel="stylesheet" crossorigin href="/virtual-family/web3d/assets/index-Cwff0VRX.css">
+  <script type="module" crossorigin src="./assets/index-DaG2TXkL.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CK9LSGy_.css">
 </head>
 <body>
-  <div id="labels"></div>
-  <header class="top">
-    <div class="pill title"><b>起家</b><span id="themeName"></span></div>
-    <div class="pill" id="clock"></div>
-    <div class="pill speeds">
-      <button data-speed="1" class="on">×1</button><button data-speed="5">×5</button><button data-speed="20">×20</button>
-      <button id="skip" title="跳到下一个时段">⏭</button>
+  <div id="tags"></div>
+  <section id="quest" class="card">
+    <h1>程府<small>三更天</small></h1>
+    <ul id="loot"></ul>
+  </section>
+  <div id="purseBox" class="card">袋里<span id="purse">0</span>两</div>
+  <div id="stanceBox" class="card"><span id="stance"></span></div>
+  <div id="keys">WASD 走 · 按住 Shift 跑 · E 拿 / 躲</div>
+  <div id="prompt" class="card" hidden><kbd>E</kbd><span id="promptText"></span></div>
+  <div id="alarm" hidden></div>
+  <div id="overlay">
+    <div class="panel">
+      <h2 id="ovTitle">程府夜盗</h2>
+      <div id="ovBody">三更天，程府上下都睡了，只有两个家丁打着灯笼巡夜。<br>摸进去拿走<b>首饰匣、鎏金香炉、玉如意</b>，再从大门溜出来。<br>别让灯笼照到你，跑起来脚步响，会把人吵醒。</div>
+      <div id="ovHint">点一下或按空格开始</div>
     </div>
-    <button class="pill btn" id="themeBtn"></button>
-  </header>
-  <div class="tech"><span id="backend"></span> · <span id="fps"></span></div>
-  <footer class="bar">
-    <div class="who"><div class="dot"></div><div><b id="selName"></b><div id="selDoing"></div></div></div>
-    <div class="prog"><div id="selBar"></div></div>
-    <div class="hint">拖动看别的屋（← → 键也能换屋）· 点小人或名字选人，点这里的名字镜头跟过去</div>
-  </footer>
+  </div>
 </body>
 </html>
