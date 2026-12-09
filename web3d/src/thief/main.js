@@ -153,10 +153,12 @@ function makeFan() {
   geo.setIndex(idx);
   const m = new THREE.Mesh(geo, new THREE.MeshBasicNodeMaterial({ color: '#FFC94A', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
   m.frustumCulled = false; m.renderOrder = 3; scene.add(m);
+  m.material.visible = false;   // 不画视野扇形（照截图的做法）：看不见，只靠头上的问号、感叹号和家丁朝向。判定照旧。
   // 扇形描一圈亮边：和扇面共用同一组顶点，按顺序连起来正好是圆心→弧→圆心。
   const eg = new THREE.BufferGeometry(); eg.setAttribute('position', geo.attributes.position);
   eg.setIndex([...Array(FAN_RAYS + 1).keys(), 0]);
   m.edge = new THREE.Line(eg, new THREE.LineBasicNodeMaterial({ color: '#FFF4C8', transparent: true, opacity: 0.85, depthWrite: false }));
+  m.edge.material.visible = false;
   m.edge.frustumCulled = false; m.edge.renderOrder = 4; m.add(m.edge);
   return m;
 }
@@ -186,6 +188,15 @@ for (const def of GUARDS) {
   n.legs = def.route.map((p, i) => { const q = def.route[(i + 1) % def.route.length]; return nav.findPath(p, q) ?? [q]; });
   n.path = n.legs[0].map(p => ({ ...p }));
   n.fan = makeFan(); n.tag = makeTag();
+  // 脚下一圈淡环，前面一个小尖角：没有视野扇形，从上面也看得出他朝哪边。
+  {
+    const mat = new THREE.MeshBasicNodeMaterial({ color: '#FFE2A8', transparent: true, opacity: 0.55, depthWrite: false });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), mat);
+    const tip = new THREE.Mesh(new THREE.CircleGeometry(0.2, 3), mat);
+    tip.rotation.z = Math.PI / 2; tip.position.y = 0.62;   // 三角的一个角朝前
+    const g = new THREE.Group(); g.add(ring, tip); g.rotation.x = -Math.PI / 2; g.position.y = 0.04; g.renderOrder = 2;
+    fig.root.add(g);
+  }
   npcs.push(n);
 }
 for (const s of SLEEPERS) {
@@ -503,8 +514,15 @@ function placeTag(n) {
   else if (['investigate', 'search', 'rise'].includes(n.mode)) { text = '?'; fill = Math.max(n.suspicion, 0.35); }
   else if (n.suspicion > 0.05) { text = '?'; fill = n.suspicion; }
   n.tag.className = `ntag ${cls}`;
-  n.tag.querySelector('b').textContent = text;
-  n.tag.querySelector('i').style.width = `${Math.round(fill * 100)}%`;
+  const b = n.tag.querySelector('b');
+  if (b.textContent !== text) {   // 冒出来、问号变感叹号时弹一下
+    b.textContent = text;
+    if (text && cls !== 'zz') b.animate([{ transform: 'scale(.3)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
+  }
+  const bar = n.tag.querySelector('i');
+  bar.style.width = `${Math.round(fill * 100)}%`;
+  if (cls === '') bar.style.background = `hsl(${46 - 22 * fill}, 100%, 55%)`;   // 越怀疑越橙
+  else bar.style.background = '';
   const lying = n.mode === 'sleep' || n.mode === 'lie';
   tmp.set(n.fig.root.position.x, n.gy + (lying ? 1.1 : n.fig.height + 0.45), n.fig.root.position.z).project(cam);
   n.tag.style.transform = `translate(${(tmp.x * 0.5 + 0.5) * innerWidth}px, ${(-tmp.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;

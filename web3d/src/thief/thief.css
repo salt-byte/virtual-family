@@ -26,14 +26,17 @@ canvas { display: block; }
 @keyframes pulse { to { transform: translateX(-50%) scale(1.06); } }
 
 #tags { position: fixed; inset: 0; pointer-events: none; }
-.ntag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.ntag b { font-family: 'ZCOOL KuaiLe', sans-serif; font-weight: normal; font-size: 26px; color: #FFD54F; text-shadow: 0 0 4px #000, 0 2px 2px #000; line-height: 1; }
-.ntag.alert b { color: #FF4A3A; font-size: 32px; }
-.ntag.zz b { font-size: 14px; color: #CFE0FF; opacity: .85; }
-.ntag::after { content: ''; width: 34px; height: 5px; border-radius: 3px; background: rgba(0,0,0,.45); order: 2; }
-.ntag i { position: absolute; bottom: 0; left: calc(50% - 17px); height: 5px; border-radius: 3px; background: #FFB040; width: 0; z-index: 1; }
+.ntag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+/* 没有视野扇形了，头上的问号、感叹号要一眼看见：大字、圆底、下面一根怀疑条 */
+.ntag b { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 248, 225, .95); border: 3px solid #3A2A1E;
+  font-family: 'ZCOOL KuaiLe', sans-serif; font-weight: normal; font-size: 30px; color: #E09A10; line-height: 1; box-shadow: 0 3px 0 rgba(0,0,0,.35); }
+.ntag.alert b { background: #FF4A3A; border-color: #5A1410; color: #FFF6E0; font-size: 34px; width: 46px; height: 46px; }
+.ntag.zz b { width: auto; height: auto; background: none; border: 0; box-shadow: none; font-size: 14px; color: #CFE0FF; opacity: .85; text-shadow: 0 0 4px #000; }
+.ntag::after { content: ''; width: 46px; height: 7px; border-radius: 4px; background: rgba(0,0,0,.5); order: 2; }
+.ntag.zz::after { width: 34px; height: 5px; }
+.ntag i { position: absolute; bottom: 0; left: calc(50% - 23px); height: 7px; border-radius: 4px; background: #FFB040; width: 0; z-index: 1; max-width: 46px; }
 .ntag.alert i { background: #FF4A3A; }
-.ntag.zz i { background: #9FB8FF; }
+.ntag.zz i { background: #9FB8FF; left: calc(50% - 17px); height: 5px; max-width: 34px; }
 
 #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(8, 10, 20, .62); cursor: pointer; }
 #overlay[hidden] { display: none; }
