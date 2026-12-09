@@ -147,8 +147,8 @@ export class Figure {
         ball(g, 0.02, 0, hy + R + 0.03, -0.02, '#C2463E'); break;
       case 'wrap':     // 头巾：布把头发整个包住，脑后打个结，两根布条垂下来（k.wrap 是布的颜色）
         ball(g, R * 1.07, 0, hy + 0.05, -0.02, k.wrap ?? H, { s: [1, 0.86, 1.02] });
-        ball(g, 0.055, 0, hy + 0.02, -R - 0.03, k.wrap ?? H);
-        for (const s of [-1, 1]) box(g, 0.04, 0.16, 0.015, s * 0.03, hy - 0.12, -R - 0.04, k.wrap ?? H, { round: 0.006 });
+        ball(g, 0.065, 0, hy + 0.04, -R - 0.03, k.wrapTie ?? k.wrap ?? H);   // 结和两根布条可以另一个颜色（k.wrapTie）
+        for (const s of [-1, 1]) { const t = box(g, 0.05, 0.22, 0.015, s * 0.045, hy - 0.16, -R - 0.05, k.wrapTie ?? k.wrap ?? H, { round: 0.006 }); t.rotation.z = s * 0.25; }
         break;
       case 'band':     // a grey bun and a forehead band (抹额) with a jewel
         ball(g, R * 1.05, 0, hy + 0.02, -0.03, H);
@@ -165,6 +165,21 @@ export class Figure {
   // Pose targets for this frame; `ph` is the walk/work phase.
   targets(pose, ph, moving) {
     const t = Object.fromEntries(JOINTS.map(n => [n, 0]));
+    if (pose === 'sneak') {   // 蹑手蹑脚：蹲低、身子前倾、两手缩在胸前，小步踮脚，左右轻轻晃；站住时蹲着东张西望
+      t.lean = 0.32; t.head = -0.18;
+      t.armL = t.armR = -0.95; t.elbowL = t.elbowR = -1.55; t.armLz = -0.12; t.armRz = 0.12;
+      if (moving) {
+        const s = Math.sin(ph);
+        t.thighL = -0.5 + 0.32 * s; t.thighR = -0.5 - 0.32 * s;
+        t.kneeL = 0.85 + Math.max(0, -Math.sin(ph - 0.5)) * 0.45; t.kneeR = 0.85 + Math.max(0, Math.sin(ph - 0.5)) * 0.45;
+        t.side = 0.09 * s; t.twist = 0.06 * s;
+        t.armL += 0.12 * s; t.armR -= 0.12 * s;
+      } else {
+        t.thighL = t.thighR = -0.55; t.kneeL = t.kneeR = 0.95;
+        t.headY = 0.55 * Math.sin(ph * 0.7); t.side = 0.04 * Math.sin(ph * 0.7);
+      }
+      return t;
+    }
     if (moving) {
       const s = Math.sin(ph);
       t.thighL = 0.5 * s; t.thighR = -0.5 * s;
@@ -202,11 +217,11 @@ export class Figure {
     j.torso.scale.y = 1 + 0.012 * Math.sin(ph * (moving ? 0 : 0.8));
     const B = this.B;
     const seated = SEATED.includes(pose) && !moving;
-    if (moving) j.pelvis.position.y = B.HIP + Math.abs(Math.cos(ph)) * 0.03;
+    if (moving && pose !== 'sneak') j.pelvis.position.y = B.HIP + Math.abs(Math.cos(ph)) * 0.03;
     else if (!seated) {   // 站着：骨盆高度跟着腿走，蹲下、弓步时脚还踩在地上
       const Lt = B.HIP - B.KNEE, Ls = B.KNEE - B.ANKLE;
       const h = th => Lt * Math.cos(c[th]) + Ls * Math.cos(c[th] + c[th === 'thighL' ? 'kneeL' : 'kneeR']);
-      j.pelvis.position.y = B.ANKLE + Math.max(h('thighL'), h('thighR'));
+      j.pelvis.position.y = B.ANKLE + Math.max(h('thighL'), h('thighR')) + (pose === 'sneak' && moving ? Math.abs(Math.sin(ph)) * 0.035 : 0);   // 踮脚一起一落
     } else j.pelvis.position.y = B.HIP;
     this.hold('R', moving ? null : props?.R); this.hold('L', moving ? null : props?.L);
     if (this.robe) for (const m of this.robe) m.visible = !seated;

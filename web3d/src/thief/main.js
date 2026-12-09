@@ -122,8 +122,10 @@ const ANCIENT = {
 };
 for (const [id, extra] of Object.entries(ANCIENT)) if (figDefs[id]) figDefs[id] = { ...figDefs[id], look: { ...figDefs[id].look, ...extra } };
 
-function addFigure(def) {
+// 俯视镜头里人显得小：人整体放大一点（小偷 1.25 倍、其他人 1.12 倍），碰撞半径不变。
+function addFigure(def, k = 1.12) {
   const fig = new Figure(def);
+  fig.root.scale.multiplyScalar(k); fig.height *= k; fig.S *= k;
   scene.add(fig.root);
   return fig;
 }
@@ -133,12 +135,12 @@ function makeTag() { const t = document.createElement('div'); t.className = 'nta
 // 小偷：一身黑，背个布袋，偷到东西布袋就鼓起来。
 const player = {
   x: START.x, z: START.z, face: START.face, gy: 0, ph: 0, hidden: null, loot: [], moving: false, running: false,
-  // 夜行衣：紧袖黑短衣、黑裤扎绑腿、黑头巾、蒙面，腰里一道深红布带。
-  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#1C1E24', trim: '#1C1E24', collar: '#3A3D46', belt: '#7A1E1E', bottom: '#17191E', leggings: '#2E3038', shoe: '#111', hairStyle: 'wrap', wrap: '#141519', mask: '#141519' } }),
+  // 夜行衣：紧袖深靛短衣、深色裤扎浅色绑腿、深头巾蒙面；红布带、红头巾结、浅色交领和布袋是从上面认出自己的亮点。
+  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#283049', trim: '#283049', collar: '#D8CDB4', belt: '#C0392B', bottom: '#20263A', leggings: '#C9BEA6', shoe: '#111', hairStyle: 'wrap', wrap: '#1C2236', wrapTie: '#C0392B', mask: '#1C2236' } }, 1.25),
 };
 {
   const g = new THREE.Group(); g.position.set(0, 0.05, -0.2); player.fig.j.torso.add(g);
-  ball(g, 0.2, 0, 0.0, 0, '#8E7A58', { s: [1, 1.15, 0.8] }); player.sack = g; g.visible = false;
+  ball(g, 0.2, 0, 0.0, 0, '#DCCFAE', { s: [1, 1.15, 0.8] }); player.sack = g; g.scale.setScalar(0.7);   // 浅色布袋一直背着，偷到东西鼓起来
   // 脚下一圈淡光圈：一身黑在夜里也认得出自己在哪。
   const ring = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicNodeMaterial({ color: '#BFE0FF', transparent: true, opacity: 0.35, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.renderOrder = 2; player.fig.root.add(ring);
@@ -237,7 +239,7 @@ const hides = HIDES.map(h => {
 
 // ---------------------------------------------------------------------------- 镜头：跟着小偷，拖动转，滚轮远近
 // 镜头贴近：一屏差不多一间屋带一点隔壁，人在屏幕上约十分之一高。
-const camState = { yaw: YAW, zoom: 3.2, target: new THREE.Vector3(START.x, 0, START.z) };
+const camState = { yaw: YAW, zoom: 4.2, target: new THREE.Vector3(START.x, 0, START.z) };
 // 镜头固定：不转、不缩放，只跟着小偷平移。
 const off = new THREE.Vector3();
 function updateCamera(dt) {
@@ -281,7 +283,7 @@ function interact() {
   const it = nearestInteractable();
   if (!it) return;
   if (it.kind === 'loot') {
-    it.l.taken = true; it.l.mesh.visible = false; it.l.ring.visible = false; player.loot.push(it.l); player.sack.visible = true;
+    it.l.taken = true; it.l.mesh.visible = false; it.l.ring.visible = false; player.loot.push(it.l); player.sack.scale.setScalar(0.7 + 0.2 * player.loot.length);
     noise(player, 2.2, 0.5);   // 拿东西有一点响动
     refreshHud();
   }
@@ -346,7 +348,7 @@ function updatePlayer(dt) {
   move(player, R, dx * sp * dt, dz * sp * dt, SOLIDS, circles);
   player.face += angleDiff(Math.atan2(dx, dz), player.face) * (1 - Math.exp(-dt * 14));
   player.moving = true;
-  player.ph += dt * sp * 4.2;
+  player.ph += dt * sp * (player.running ? 4.2 : 3.4);   // 蹑脚的步子慢一点
   if (player.running) noise(player, 5.5, dt * 0.9);
   else noise(player, 1.4, dt * 0.25);
 }
@@ -674,7 +676,7 @@ renderer.setAnimationLoop(() => {
     if (n.fan.visible && !seen) n.fan.visible = false;
     if (n.lantern) n.lantern.light.visible = seen;
   }
-  placeFigure(player, 'stand', player.moving, dt);
+  placeFigure(player, player.running && player.moving ? 'stand' : 'sneak', player.moving, dt);
   for (const f of world.tick) f(elapsed);
   for (const l of loot) if (!l.taken) l.ring.scale.setScalar(1 + 0.12 * Math.sin(elapsed * 4));
   exitRing.material.opacity = 0.5 + 0.3 * Math.sin(elapsed * 3);
