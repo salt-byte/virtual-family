@@ -102,17 +102,65 @@ function stripOverhead(root) {
   for (const o of gone) o.removeFromParent();
 }
 stripOverhead(world.group);
-// 剖开挡住小偷的墙：墙、高柜子在小偷和镜头之间、又高过 0.9 米的那一截挖掉，像把前面的墙矮下去，看得见人。边是干净的一刀，不抖。
-const cutAt = uniform(new THREE.Vector3(0, -1000, 0)), toCam = vec3(TO_CAM.x, TO_CAM.y, TO_CAM.z);
-const cutKeep = (() => {
-  const d = positionWorld.sub(cutAt), along = dot(d, toCam), perp = d.sub(toCam.mul(along)).length();
-  return perp.greaterThan(1.15).or(along.lessThan(0.4)).or(positionWorld.y.lessThan(0.9));
-})();
-function cutaway(root) {
-  const done = new Set();
-  root.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (!done.has(m)) { done.add(m); m.maskNode = cutKeep; m.needsUpdate = true; } });
+// 挡住小偷的东西整件淡下去：比人高的墙段、柱子、门、高柜子、照壁……各自是一件，不合并进大网格。
+// 每帧从小偷胸口、头顶、左右肩往镜头方向打几根线，碰到哪件，哪件在 0.2 秒里淡到三成；不挡了再慢慢回来。
+// 一整件一起淡，边就是它自己的边，没有圆洞，也不抖。没挡着的照样实心。
+const occluders = [];
+function collectOccluders(root, perObject = null) {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3(), size = new THREE.Vector3();
+  const groups = new Map();
+  root.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material)) return;
+    box.setFromObject(o);
+    if (box.max.y < 1.1 || box.isEmpty()) return;   // 矮的挡不住人
+    // 一件东西：往上找到最大的一层、但还不超过 4 米见方的那个组（一个柜子、一扇门的所有零件一起淡）
+    let owner = o;
+    if (perObject) owner = perObject(o) ?? o;
+    else for (let p = o.parent; p && p !== root; p = p.parent) { box.setFromObject(p).getSize(size); if (Math.max(size.x, size.z) > 4) break; owner = p; }
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner).push(o);
+  });
+  for (const [owner, meshes] of groups) {
+    const b = new THREE.Box3(); for (const m of meshes) b.expandByObject(m);
+    const mats = new Map();
+    for (const m of meshes) {
+      m.userData.keep = true;
+      if (!mats.has(m.material)) { const c = m.material.clone(); c.transparent = false; mats.set(m.material, c); }
+      m.material = mats.get(m.material);
+    }
+    occluders.push({ box: b.expandByScalar(0.02), mats: [...mats.values()], o: 1 });
+  }
 }
-settled().then(() => { stripOverhead(world.group); mergeStatic(world.group); cutaway(world.group); cutaway(doorGroup); });
+const occRay = new THREE.Ray(), toCamV = TO_CAM.clone(), occHit = new THREE.Vector3();
+function updateOcclusion(dt) {
+  const side = new THREE.Vector3(TO_CAM.z, 0, -TO_CAM.x).normalize();
+  const h = player.fig.height, base = new THREE.Vector3(player.x, player.gy, player.z);
+  const pts = [base.clone().setY(base.y + h * 0.5), base.clone().setY(base.y + h * 0.95),
+    base.clone().setY(base.y + h * 0.6).addScaledVector(side, 0.3), base.clone().setY(base.y + h * 0.6).addScaledVector(side, -0.3)];
+  for (const oc of occluders) {
+    let hit = false;
+    if (!player.hidden) for (const p of pts) {
+      if (oc.box.containsPoint(p)) continue;   // 人站在里面（门洞、柱子边）不算挡
+      occRay.set(p, toCamV);
+      if (occRay.intersectBox(oc.box, occHit) && occHit.distanceTo(p) > 0.25) { hit = true; break; }
+    }
+    const want = hit ? 0.3 : 1, o0 = oc.o;
+    oc.o += Math.sign(want - oc.o) * Math.min(Math.abs(want - oc.o), dt / 0.2 * 0.7);
+    if (oc.o === o0) continue;
+    const fading = oc.o < 0.999;
+    for (const m of oc.mats) {
+      if (m.transparent !== fading) { m.transparent = fading; m.depthWrite = !fading; m.needsUpdate = true; }
+      m.opacity = oc.o;
+    }
+  }
+}
+settled().then(() => {
+  stripOverhead(world.group);
+  collectOccluders(world.group);
+  collectOccluders(doorGroup, o => { let p = o; while (p.parent && p.parent !== doorGroup) p = p.parent; return p; });   // 一扇门（两片门板）算一件
+  mergeStatic(world.group);
+});
 
 // 屋里的灯比真光源多：固定几个真光源，跟着小偷挪到离他最近的那几盏灯上。
 const allLamps = world.lamps.map(l => ({ ...l, p: l.parent.localToWorld(new THREE.Vector3(l.x, l.y, l.z)) }));
@@ -163,9 +211,6 @@ const player = {
   ball(g, 0.055, 0, 0.12, 0, '#7A5A2A');                                                            // 顶上的结
   for (const s of [-1, 1]) box(g, 0.07, 0.035, 0.03, s * 0.065, 0.15, 0, '#7A5A2A', { round: 0.012 }).rotation.z = s * 0.7;   // 结的两只角
   player.sack = g; g.scale.setScalar(0.7);
-  // 脚下一圈淡光圈：一身黑在夜里也认得出自己在哪。
-  const ring = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicNodeMaterial({ color: '#BFE0FF', transparent: true, opacity: 0.35, depthWrite: false }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.renderOrder = 2; player.fig.root.add(ring);
 }
 
 // 视野扇形：贴着地面画，碰到墙和高家具就截断。
@@ -214,7 +259,7 @@ for (const def of GUARDS) {
   n.fan = makeFan(); n.tag = makeTag();
   // 脚下一圈淡环，前面一个小尖角：没有视野扇形，从上面也看得出他朝哪边。
   {
-    const mat = new THREE.MeshBasicNodeMaterial({ color: '#FFE2A8', transparent: true, opacity: 0.55, depthWrite: false });
+    const mat = new THREE.MeshBasicNodeMaterial({ color: '#FFE2A8', transparent: true, opacity: 0.2, depthWrite: false });   // 淡淡一圈，不抢眼
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), mat);
     const tip = new THREE.Mesh(new THREE.CircleGeometry(0.2, 3), mat);
     tip.rotation.z = -Math.PI / 2; tip.position.y = -0.62;   // 三角的一个角朝前（整组绕 x 转了 -90°，本地 -y 才是身前 +z）
@@ -270,7 +315,6 @@ function updateCamera(dt) {
   off.set(Math.cos(PITCH) * Math.sin(camState.yaw), Math.sin(PITCH), Math.cos(PITCH) * Math.cos(camState.yaw)).multiplyScalar(45);
   cam.position.copy(camState.target).add(off);
   cam.lookAt(camState.target);
-  cutAt.value.set(player.x, player.gy + 1.1, player.z);
   cam.updateMatrixWorld(); camWorld.value.copy(cam.matrixWorld); camProjInv.value.copy(cam.projectionMatrixInverse);
   cam.zoom += (camState.zoom - cam.zoom) * (1 - Math.exp(-dt * 8)); cam.updateProjectionMatrix();
   moon.target.position.copy(camState.target);
@@ -800,7 +844,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
   if (state === 'play') updatePlayer(dt);
-  updateDoors(dt);
+  updateDoors(dt); updateOcclusion(dt);
   revealAround(player.x, player.z); stepFog(dt); hideInDark();
   for (const n of npcs) {
     if (state === 'play') updateNpc(n, dt);
