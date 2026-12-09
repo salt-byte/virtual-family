@@ -479,11 +479,13 @@ function updatePlayer(dt) {
 // 谁看见小偷都是疑心涨，涨满了 chase：喊人、追；碰到就逮住。
 const CHASE_SPEED = 3.2, SEARCH_TIME = 3.5, CATCH_DIST = R * 2 + 0.15;
 
+// 转身最快每秒 6 弧度（转半圈约半秒）：拐角、回头都是看得见的转，不是一帧拧过去。
+const turnStep = (d, dt) => Math.max(-6 * dt, Math.min(6 * dt, d));
 function followPath(n, speed, dt) {
   let step = speed * dt;
   while (n.path.length && step > 0) {
     const p = n.path[0], dx = p.x - n.x, dz = p.z - n.z, d = Math.hypot(dx, dz);
-    if (d > 1e-4) n.face += angleDiff(Math.atan2(dx, dz), n.face) * (1 - Math.exp(-dt * 10));
+    if (d > 1e-4) n.face += turnStep(angleDiff(Math.atan2(dx, dz), n.face) * (1 - Math.exp(-dt * 10)), dt);
     if (d <= step) { n.x = p.x; n.z = p.z; step -= d; n.path.shift(); }
     else { n.x += (dx / d) * step; n.z += (dz / d) * step; step = 0; }
   }
@@ -563,7 +565,7 @@ function updateNpc(n, dt) {
     n.wait -= dt;
     const cur = n.def.route[n.leg];
     const want = n.base + Math.sin(n.t * 1.1) * (cur.look ?? 0);   // 到了停点慢慢转过去，不一下子拧过去；回头那一下转得快
-    n.face += angleDiff(want, n.face) * (1 - Math.exp(-dt * (cur.back ? 14 : 8)));
+    n.face += turnStep(angleDiff(want, n.face) * (1 - Math.exp(-dt * (cur.back ? 14 : 8))), dt);
     return;
   }
   if (!n.path.length) n.path = n.legs[n.leg].map(p => ({ ...p }));
@@ -863,6 +865,19 @@ function actPose(dt) {
   return null;
 }
 
+// 人淡入淡出：每个人第一次用到时把身上的材质各复制一份，一开始就设成可透明，之后只改 opacity（不重新编译）。
+function fadeFigure(n, seen, dt) {
+  if (!n.fadeMats) {
+    const m = new Map();
+    n.fig.root.traverse(o => { if (!o.isMesh) return; const k = o.material; if (!m.has(k)) { const c = k.clone(); c.transparent = true; m.set(k, c); } o.material = m.get(k); });
+    n.fadeMats = [...m.values()]; n.alpha = seen ? 1 : 0;
+  }
+  const a0 = n.alpha;
+  n.alpha = seen ? Math.min(1, n.alpha + dt / 0.35) : Math.max(0, n.alpha - dt / 0.35);
+  n.fig.root.visible = n.alpha > 0.001;
+  if (n.alpha !== a0 || !n.fadeSet) { for (const mt of n.fadeMats) mt.opacity = n.alpha; n.fadeSet = true; }
+}
+
 // ---------------------------------------------------------------------------- 主循环
 let last = performance.now(), elapsed = 0;
 renderer.setAnimationLoop(() => {
@@ -882,11 +897,12 @@ renderer.setAnimationLoop(() => {
       n.lantern.light.intensity = 5 + Math.sin(elapsed * 7 + n.ph) * 0.4;
     }
     placeTag(n);
+    // 暗处的人不露面，但不是一下子没了：走进亮过的地方在 0.35 秒里淡出来，走进暗处淡下去（原来是直接开关，看着像闪现）。
     const seen = revealed(n.x, n.z);
-    if (!seen) n.tag.style.display = 'none';
-    n.fig.root.visible = seen;
-    if (n.fan.visible && !seen) n.fan.visible = false;
-    if (n.lantern && !seen) n.lantern.light.intensity = 0;   // 不用 visible：灯的个数一变，所有材质都要重新编译，一卡一下
+    fadeFigure(n, seen, dt);
+    if (n.alpha < 0.02) n.tag.style.display = 'none'; else n.tag.style.opacity = n.alpha;
+    if (n.fan.visible && n.alpha < 0.5) n.fan.visible = false;
+    if (n.lantern) n.lantern.light.intensity *= n.alpha;   // 不用 visible：灯的个数一变，所有材质都要重新编译，一卡一下
   }
   placeFigure(player, player.hug ? (player.hug > 0 ? 'hugR' : 'hugL') : player.running && player.moving ? 'dash' : 'sneak', player.moving, dt, actPose(dt));
   for (const f of world.tick) f(elapsed);
