@@ -7,7 +7,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { buildHouse, floorAt } from '../house.js';
 import { qijia } from '../theme-qijia.js';
-import { Figure } from '../people.js';
+import { Chibi } from './chibi.js';
 import { groundY, ROOMS, WALLS } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
@@ -139,9 +139,9 @@ const ANCIENT = {
 };
 for (const [id, extra] of Object.entries(ANCIENT)) if (figDefs[id]) figDefs[id] = { ...figDefs[id], look: { ...figDefs[id].look, ...extra } };
 
-// 俯视镜头里人显得小：人整体放大一点（小偷 1.25 倍、其他人 1.12 倍），碰撞半径不变。
-function addFigure(def, k = 1.12) {
-  const fig = new Figure(def);
+// 人都是 Q 版大头小人（chibi.js）；小偷再放大一点好认（1.2 倍，其他人 1.1 倍），碰撞半径不变。
+function addFigure(def, k = 1.1) {
+  const fig = new Chibi(def);
   fig.root.scale.multiplyScalar(k); fig.height *= k; fig.S *= k;
   scene.add(fig.root);
   return fig;
@@ -153,11 +153,11 @@ function makeTag() { const t = document.createElement('div'); t.className = 'nta
 const player = {
   x: START.x, z: START.z, face: START.face, gy: 0, ph: 0, hug: 0, hidden: null, loot: [], moving: false, running: false,
   // 夜行衣：紧袖深靛短衣、深色裤扎浅色绑腿、深头巾蒙面；红布带、红头巾结、浅色交领和布袋是从上面认出自己的亮点。
-  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#283049', trim: '#283049', collar: '#D8CDB4', belt: '#C0392B', bottom: '#20263A', leggings: '#C9BEA6', shoe: '#111', hairStyle: 'wrap', wrap: '#1C2236', wrapTie: '#C0392B', mask: '#1C2236' } }, 1.25),
+  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#283049', trim: '#283049', collar: '#D8CDB4', belt: '#C0392B', bottom: '#20263A', leggings: '#C9BEA6', shoe: '#111', hairStyle: 'wrap', wrap: '#1C2236', wrapTie: '#C0392B', mask: '#1C2236' } }, 1.2),
 };
 {
   // 包袱：一块赭黄布兜起来，四角在顶上扎个结，斜背在右后肩；扁一点、偏一边，从上往下看不会当成脑袋。偷到东西鼓起来。
-  const g = new THREE.Group(); g.position.set(0.1, 0.26, -0.2); g.rotation.z = -0.35; player.fig.j.torso.add(g);
+  const g = new THREE.Group(); g.position.set(0.07, 0.2, -0.17); g.rotation.z = -0.35; player.fig.j.torso.add(g);
   ball(g, 0.2, 0, -0.05, 0, '#8E6A34', { s: [1.15, 0.85, 0.7] });
   torus(g, 0.155, 0.014, 0, 0.0, 0, '#4E3418', { s: [1.15, 1, 0.75] }).rotation.x = Math.PI / 2;   // 扎口的绳
   ball(g, 0.055, 0, 0.12, 0, '#7A5A2A');                                                            // 顶上的结
