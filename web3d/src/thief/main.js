@@ -300,7 +300,7 @@ for (const s of SLEEPERS) {
   const def = figDefs[s.id];
   const fig = addFigure(def);
   const w = s.spot.world;
-  const n = { kind: 'sleeper', def, name: def.name.split(' ')[0], fig, spot: s.spot, x: w.x, z: w.z, face: w.face, base: w.face, gy: 0, ph: Math.random() * 9,
+  const n = { kind: 'sleeper', id: s.id, def, name: def.name.split(' ')[0], fig, spot: s.spot, x: w.x, z: w.z, face: w.face, base: w.face, gy: 0, ph: Math.random() * 9,
     mode: 'sleep', path: [], suspicion: 0, drowsy: 0, t: 0, range: s.id === 'child' ? 4.5 : 5.5, half: 0.7, speed: s.id === 'child' ? 0.9 : 0.85,
     light: s.id === 'child' ? 0.7 : s.id.startsWith('grand') ? 1.25 : 1 };   // 老人觉轻，小孩睡得死
   n.fan = makeFan(); n.fan.visible = false; n.tag = makeTag();
@@ -418,6 +418,7 @@ function noise(src, radius, amount) {
     else if (n.kind === 'guard' && n.mode === 'route' && k > 0.02) hear(n, src);
   }
 }
+function say(n, text, secs, loud) { n.sayText = text; n.sayUntil = performance.now() / 1000 + secs; n.sayLoud = !!loud; }
 function hear(n, src) {   // 听见动静：走过去看看
   n.mode = 'investigate'; n.last = { x: src.x, z: src.z };
   n.path = nav.findPath(n, n.last) ?? [n.last];
@@ -522,10 +523,27 @@ function updateNpc(n, dt) {
   const toPlayer = Math.atan2(player.x - n.x, player.z - n.z);
 
   switch (n.mode) {
-    case 'sleep':
-      n.drowsy = Math.max(0, n.drowsy - dt * 0.04);
-      if (n.drowsy >= 1) { n.mode = 'rise'; n.t = 0; n.last = n.heard ?? { x: player.x, z: player.z }; }
+    case 'sleep': {
+      // 人就在床边也会被惊动：越近越快；跑过去最快，蹑脚走过去慢，站着不动、躲着、贴墙几乎不动。
+      const bd = Math.hypot(player.x - n.x, player.z - n.z);
+      if (bd < 2.6 && !player.hidden) {
+        const act = player.running ? 2.4 : player.moving ? 0.3 : player.hug ? 0.03 : 0.15;
+        n.drowsy += dt * act * n.light * (1 - bd / 2.6) * 1.6; n.heard = { x: player.x, z: player.z };
+      } else n.drowsy = Math.max(0, n.drowsy - dt * 0.07);
+      // 惊动到三成：翻个身嘟囔一句；七成：半醒「嗯？谁……」
+      if (n.drowsy > 0.3 && !n.stirred) { n.stirred = true; say(n, n.id === 'child' ? '嗯……娘……' : '唔……', 1.6); n.toss = 1; }
+      if (n.drowsy > 0.7 && !n.stirred2) { n.stirred2 = true; say(n, '嗯？谁……', 1.6); n.toss = 1; }
+      if (n.drowsy < 0.15) n.stirred = n.stirred2 = false;
+      n.toss = Math.max(0, (n.toss ?? 0) - dt * 1.5);
+      if (n.drowsy >= 1) {   // 醒了：坐起来喊一嗓子，附近的家丁往这屋来
+        n.mode = 'rise'; n.t = 0; n.last = n.heard ?? { x: player.x, z: player.z };
+        say(n, '有贼！', 2.2, true);
+        $('#alarm').hidden = false; $('#alarm').textContent = `${n.name}：「有贼！来人啊！」`;
+        clearTimeout(n.alarmT); n.alarmT = setTimeout(() => { if (!npcs.some(m => m.mode === 'chase')) $('#alarm').hidden = true; }, 2600);
+        for (const m of npcs) if (m.kind === 'guard' && ['route', 'return', 'search'].includes(m.mode) && Math.hypot(m.x - n.x, m.z - n.z) < 16) hear(m, n.last);
+      }
       return;
+    }
     case 'rise': case 'lie': {   // 从床上挪到床边站着 / 从床边躺回去，0.8 秒
       const k = Math.min(1, n.t / 0.8), e = k * k * (3 - 2 * k);
       const a = n.spot.approach, w = n.spot.world;
@@ -641,7 +659,9 @@ function placeFigure(o, pose, moving, dt, over = null) {
 const tmp = new THREE.Vector3();
 function placeTag(n) {
   let text = '', cls = '', fill = 0;
-  if (n.mode === 'sleep') { text = 'z z z'; cls = 'zz'; fill = Math.min(1, n.drowsy); }
+  if ((n.sayUntil ?? 0) > performance.now() / 1000) { text = n.sayText; cls = n.sayLoud ? 'say loud' : 'say'; fill = n.mode === 'sleep' ? Math.min(1, n.drowsy) : 0; }
+  else if (n.mode === 'sleep' && n.drowsy > 0.3) { text = '?'; cls = 'stir'; fill = Math.min(1, n.drowsy); }
+  else if (n.mode === 'sleep') { text = 'z z z'; cls = 'zz'; fill = Math.min(1, n.drowsy); }
   else if (n.mode === 'chase') { text = '!'; cls = 'alert'; fill = 1; }
   else if (['investigate', 'search', 'rise'].includes(n.mode)) { text = '?'; fill = Math.max(n.suspicion, 0.35); }
   else if (n.suspicion > 0.05) { text = '?'; fill = n.suspicion; }
@@ -649,7 +669,7 @@ function placeTag(n) {
   const b = n.tag.querySelector('b');
   if (b.textContent !== text) {   // 冒出来、问号变感叹号时弹一下
     b.textContent = text;
-    if (text && cls !== 'zz') b.animate([{ transform: 'scale(.3)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
+    if (text && cls !== 'zz' && cls !== 'stir') b.animate([{ transform: 'scale(.3)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
   }
   const bar = n.tag.querySelector('i');
   bar.style.width = `${Math.round(fill * 100)}%`;
@@ -734,13 +754,14 @@ function updateDoors(dt) {
       if (Math.hypot(off, across) < 1.0) { who = { m, across }; break; }
     }
     if (who) {
-      if (d.open < 0.05) {
-        d.swing = who.across > 0 ? -1 : 1;   // 往离人远的那边推
+      if (d.hold <= 0) {   // 刚推门（偷看时开的那条缝不算，推开照样吱一声）
+        if (d.open < 0.05) d.swing = who.across > 0 ? -1 : 1;   // 往离人远的那边推
         if (who.m === player) noise({ x: d.cx, z: d.cz }, d.gate ? 3.5 : 2.5, 0.35);
       }
       d.hold = 0.6;
     } else d.hold -= dt;
-    const want = d.hold > 0 ? 1 : 0;
+    if (d.peek && d.hold <= 0 && d.open < 0.05) d.swing = (d.axis === 'x' ? player.x - d.cx : player.z - d.cz) > 0 ? -1 : 1;
+    const want = d.hold > 0 ? 1 : d.peek ? 0.18 : 0;   // 门边偷看：悄悄推开一条缝
     d.open += Math.sign(want - d.open) * Math.min(Math.abs(want - d.open), dt / 0.3);
     const e = d.open * d.open * (3 - 2 * d.open);
     for (const l of d.leaves) l.hinge.rotation.y = l.s * d.swing * e * 1.45;
@@ -798,7 +819,30 @@ const fog = (() => {
   fogTexNode.value = tex; fogMap.x0.value = x0; fogMap.z0.value = z0; fogMap.w.value = w; fogMap.h.value = h;
   return { cells, data, tex, nx, nz, x0, z0, blur: new Float32Array(nx * nz), tmp: new Float32Array(nx * nz), dirty: true };
 })();
+// 门口偷看：站在门边一米半以内，从小偷的位置透过门洞往里看，六米内、没被墙和高柜子挡住的地方先亮开。
+// 关着的门也算（推开一条缝偷看，不出声）。
+function peekDoors(x, z) {
+  for (const d of doors) {
+    const along = d.axis === 'x' ? z : x, across = d.axis === 'x' ? x - d.cx : z - d.cz;
+    const off = Math.max(d.d0 - along, along - d.d1, 0);
+    d.peek = !player.hidden && Math.hypot(off, across) < 1.7 && Math.abs(across) > 0.15;
+    if (!d.peek) continue;
+    const near = SIGHT.filter(b => b !== d.sight && b.x1 > x - 7 && b.x0 < x + 7 && b.z1 > z - 7 && b.z0 < z + 7);
+    for (let i = 0; i <= 10; i++) {
+      const a = d.d0 + 0.15 + (d.d1 - d.d0 - 0.3) * i / 10;
+      const px = d.axis === 'x' ? d.cx : a, pz = d.axis === 'x' ? a : d.cz;
+      let dx = px - x, dz = pz - z; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+      const t = castRay(x, z, dx, dz, L + 6, near);
+      for (let s = L; s < t; s += FC * 0.5) {
+        const cx = x + dx * s, cz = z + dz * s;
+        const c = fog.cells[Math.floor((cz - fog.z0) / FC) * fog.nx + Math.floor((cx - fog.x0) / FC)];
+        if (c && !c.open) { c.open = true; fog.dirty = true; }
+      }
+    }
+  }
+}
 function revealAround(x, z) {
+  peekDoors(x, z);
   const inRooms = zoneRooms.filter(rm => x > rm.x0 - 0.35 && x < rm.x1 + 0.35 && z > rm.z0 - 0.35 && z < rm.z1 + 0.35).map(rm => rm.id);
   // 在屋里（院子各块也算）只亮这间；站在不属于任何屋的地方才按身边一圈亮，免得隔着墙把墙外也照亮。
   for (const c of fog.cells) if (!c.open && (c.room ? inRooms.includes(c.room) : !inRooms.length && Math.hypot(c.x - x, c.z - z) < 4)) c.open = true;
@@ -901,6 +945,7 @@ renderer.setAnimationLoop(() => {
     const lying = n.mode === 'sleep' || (n.mode === 'rise' && n.t < 0.4) || (n.mode === 'lie' && n.t > 0.4);
     n.fig.setEyes?.(lying);
     placeFigure(n, lying ? 'lie' : 'stand', n.walking, dt);
+    if (n.toss) n.fig.root.rotateZ(Math.sin(n.toss * Math.PI) * 0.35);   // 翻身：往一边侧一下再躺回去
     if (n.lantern) {
       n.lantern.g.getWorldPosition(n.lantern.light.position); n.lantern.light.position.y -= 0.2;
       n.lantern.light.intensity = 5 + Math.sin(elapsed * 7 + n.ph) * 0.4;
@@ -930,4 +975,4 @@ renderer.setAnimationLoop(() => {
   pipeline.render();
 });
 
-window.__game = { dbg: { ROOMS, WALL_RUNS, SOLIDS, STATIONS, SLEEPERS, LOOT, HIDES, EXIT, START }, occluders, renderer, cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };
+window.__game = { dbg: { ROOMS, WALL_RUNS, SOLIDS, STATIONS, SLEEPERS, LOOT, HIDES, EXIT, START }, occluders, renderer, cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, doors, fog, SOLIDS, SIGHT, nav };

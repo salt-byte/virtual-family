@@ -46,3 +46,8 @@ canvas { display: block; }
 #ovHint { margin-top: 14px; font-size: 13px; opacity: .65; }
 #overlay.win #ovTitle { color: #2E7D4A; }
 #overlay.lose #ovTitle { color: #B4261E; }
+/* 睡着的人：嘟囔的小气泡、被吵到时的问号、醒来喊人 */
+.ntag.say b { width: auto; height: auto; padding: 4px 10px; border-radius: 12px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.ntag.say.loud b { background: #FF4A3A; border-color: #5A1410; color: #FFF6E0; font-size: 18px; }
+.ntag.stir b { width: 30px; height: 30px; font-size: 18px; background: rgba(220, 232, 255, .95); }
+.ntag.stir i, .ntag.say i { background: #9FB8FF; }
