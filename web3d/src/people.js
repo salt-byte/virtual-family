@@ -165,19 +165,31 @@ export class Figure {
   // Pose targets for this frame; `ph` is the walk/work phase.
   targets(pose, ph, moving) {
     const t = Object.fromEntries(JOINTS.map(n => [n, 0]));
-    if (pose === 'sneak') {   // 蹑手蹑脚：蹲低、身子前倾、两手缩在胸前，小步踮脚，左右轻轻晃；站住时蹲着东张西望
-      t.lean = 0.32; t.head = -0.18;
-      t.armL = t.armR = -0.95; t.elbowL = t.elbowR = -1.55; t.armLz = -0.12; t.armRz = 0.12;
+    if (pose === 'sneak') {   // 卡通小偷蹑脚：深弓腰、低头左右瞄，两臂张开弯着像在找平衡，大步高抬腿、踮在脚尖上停一下再轻轻落地
+      const s = Math.sin(ph), held = Math.sign(s) * Math.pow(Math.abs(s), 0.35);   // 在两头多停一会儿：脚尖上「定住」
       if (moving) {
-        const s = Math.sin(ph);
-        t.thighL = -0.5 + 0.32 * s; t.thighR = -0.5 - 0.32 * s;
-        t.kneeL = 0.85 + Math.max(0, -Math.sin(ph - 0.5)) * 0.45; t.kneeR = 0.85 + Math.max(0, Math.sin(ph - 0.5)) * 0.45;
-        t.side = 0.09 * s; t.twist = 0.06 * s;
-        t.armL += 0.12 * s; t.armR -= 0.12 * s;
-      } else {
-        t.thighL = t.thighR = -0.55; t.kneeL = t.kneeR = 0.95;
-        t.headY = 0.55 * Math.sin(ph * 0.7); t.side = 0.04 * Math.sin(ph * 0.7);
+        t.lean = 0.62; t.head = -0.45; t.headY = 0.6 * Math.sin(ph * 0.5);
+        t.thighL = -0.45 - 0.7 * held; t.thighR = -0.45 + 0.7 * held;
+        t.kneeL = 0.7 + 0.9 * Math.max(0, held); t.kneeR = 0.7 + 0.9 * Math.max(0, -held);   // 往前迈的那条腿膝盖抬高
+        t.armLz = 1.15; t.armRz = -1.15; t.armL = -0.35 + 0.3 * held; t.armR = -0.35 - 0.3 * held;
+        t.elbowL = t.elbowR = -1.25;
+        t.side = 0.16 * held; t.twist = 0.12 * held;
+      } else {                  // 站住：蹲得更低，两手缩在胸前，头一左一右地瞄；隔一阵竖一根手指在嘴边「嘘」
+        const look = Math.sin(ph * 0.55), hush = (ph * 0.09) % 1 < 0.14;
+        t.lean = 0.5; t.head = -0.3; t.headY = 0.85 * Math.sign(look) * Math.min(1, Math.abs(look) * 3);
+        t.thighL = t.thighR = -0.95; t.kneeL = t.kneeR = 1.65;
+        t.armL = t.armR = -0.9; t.elbowL = t.elbowR = -1.8; t.armLz = 0.35; t.armRz = -0.35;
+        if (hush) { t.armR = -1.25; t.elbowR = -2.35; t.armRz = 0.1; t.headY = 0; }
+        t.side = 0.05 * look;
       }
+      return t;
+    }
+    if (pose === 'dash' && moving) {   // 跑：弓着腰往前冲，两臂大甩
+      const s = Math.sin(ph);
+      t.lean = 0.45; t.head = -0.3;
+      t.thighL = 0.75 * s; t.thighR = -0.75 * s;
+      t.kneeL = Math.max(0, -Math.sin(ph - 0.6)) * 1.1; t.kneeR = Math.max(0, Math.sin(ph - 0.6)) * 1.1;
+      t.armL = -0.8 * s; t.armR = 0.8 * s; t.elbowL = t.elbowR = -1.3;
       return t;
     }
     if (moving) {
@@ -217,11 +229,11 @@ export class Figure {
     j.torso.scale.y = 1 + 0.012 * Math.sin(ph * (moving ? 0 : 0.8));
     const B = this.B;
     const seated = SEATED.includes(pose) && !moving;
-    if (moving && pose !== 'sneak') j.pelvis.position.y = B.HIP + Math.abs(Math.cos(ph)) * 0.03;
+    if (moving && pose !== 'sneak') j.pelvis.position.y = B.HIP - (pose === 'dash' ? 0.06 : 0) + Math.abs(Math.cos(ph)) * 0.03;
     else if (!seated) {   // 站着：骨盆高度跟着腿走，蹲下、弓步时脚还踩在地上
       const Lt = B.HIP - B.KNEE, Ls = B.KNEE - B.ANKLE;
       const h = th => Lt * Math.cos(c[th]) + Ls * Math.cos(c[th] + c[th === 'thighL' ? 'kneeL' : 'kneeR']);
-      j.pelvis.position.y = B.ANKLE + Math.max(h('thighL'), h('thighR')) + (pose === 'sneak' && moving ? Math.abs(Math.sin(ph)) * 0.035 : 0);   // 踮脚一起一落
+      j.pelvis.position.y = B.ANKLE + Math.max(h('thighL'), h('thighR')) + (pose === 'sneak' && moving ? Math.pow(Math.abs(Math.sin(ph)), 0.35) * 0.07 : 0);   // 踮在脚尖上的那一下身子往上提
     } else j.pelvis.position.y = B.HIP;
     this.hold('R', moving ? null : props?.R); this.hold('L', moving ? null : props?.L);
     if (this.robe) for (const m of this.robe) m.visible = !seated;

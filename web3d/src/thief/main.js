@@ -140,7 +140,7 @@ const player = {
 };
 {
   const g = new THREE.Group(); g.position.set(0, 0.05, -0.2); player.fig.j.torso.add(g);
-  ball(g, 0.2, 0, 0.0, 0, '#DCCFAE', { s: [1, 1.15, 0.8] }); player.sack = g; g.scale.setScalar(0.7);   // 浅色布袋一直背着，偷到东西鼓起来
+  ball(g, 0.2, 0, -0.05, 0, '#B88A4E', { s: [1, 1.15, 0.8] }); player.sack = g; g.scale.setScalar(0.6);   // 浅色布袋一直背着，偷到东西鼓起来
   // 脚下一圈淡光圈：一身黑在夜里也认得出自己在哪。
   const ring = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicNodeMaterial({ color: '#BFE0FF', transparent: true, opacity: 0.35, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.renderOrder = 2; player.fig.root.add(ring);
@@ -283,12 +283,14 @@ function interact() {
   const it = nearestInteractable();
   if (!it) return;
   if (it.kind === 'loot') {
-    it.l.taken = true; it.l.mesh.visible = false; it.l.ring.visible = false; player.loot.push(it.l); player.sack.scale.setScalar(0.7 + 0.2 * player.loot.length);
+    it.l.taken = true; it.l.ring.visible = false; player.loot.push(it.l);
+    player.act = { kind: 'snatch', t: 0, l: it.l };
+    player.face = Math.atan2(it.l.x - player.x, it.l.z - player.z);   // 转身对着东西伸手   // 伸手一抓、塞进布袋（动作做完东西才消失、布袋才鼓）
     noise(player, 2.2, 0.5);   // 拿东西有一点响动
     refreshHud();
   }
-  if (it.kind === 'hide') { player.hidden = it.h; player.x = it.h.x; player.z = it.h.z; player.fig.root.visible = false; }
-  if (it.kind === 'unhide') { player.hidden = null; player.fig.root.visible = true; }
+  if (it.kind === 'hide') { player.hidden = it.h; player.act = { kind: 'duck', t: 0 }; }   // 先缩头一钻，再不见
+  if (it.kind === 'unhide') { player.hidden = null; player.act = null; player.fig.root.visible = true; }
 }
 function refreshHud() {
   $('#loot').innerHTML = loot.map(l => `<li class="${l.taken ? 'got' : ''}"><b>${l.name}</b><span>${l.where}</span></li>`).join('')
@@ -493,7 +495,7 @@ function updateSight(n, dt) {
 }
 
 // ---------------------------------------------------------------------------- 摆人
-function placeFigure(o, pose, moving, dt) {
+function placeFigure(o, pose, moving, dt, over = null) {
   const gt = groundY(o.x, o.z);
   o.gy = o.gy + (gt - o.gy) * Math.min(1, dt * 8);
   const r = o.fig.root, B = o.fig.B;
@@ -505,7 +507,7 @@ function placeFigure(o, pose, moving, dt) {
     r.position.set(o.x, o.gy + 0.08, o.z);
     r.rotation.set(0, o.face, 0);
   }
-  o.fig.animate(dt, pose, o.ph, moving);
+  o.fig.animate(dt, pose, o.ph, moving, over);
 }
 
 const tmp = new THREE.Vector3();
@@ -653,6 +655,30 @@ function hideInDark() {
 }
 revealAround(player.x, player.z);
 
+// ---------------------------------------------------------------------------- 小偷的手上动作
+// 拿东西：前 0.3 秒弓身伸右手去抓，后 0.3 秒抽回来往背后的布袋里塞。躲：0.25 秒里一缩头钻进去，然后人不见。
+function actPose(dt) {
+  const a = player.act; if (!a) return null;
+  a.t += dt;
+  const crouch = { thighL: -0.95, thighR: -0.95, kneeL: 1.65, kneeR: 1.65, lean: 0.55, head: -0.3 };
+  if (a.kind === 'snatch') {
+    if (a.t > 0.3 && !a.stuffed) { a.stuffed = true; a.l.mesh.visible = false; player.sack.scale.setScalar(0.6 + 0.18 * player.loot.length); }
+    if (a.t > 0.65) { player.act = null; return null; }
+    return a.t < 0.3
+      ? { ...crouch, lean: 0.85, armR: -1.55, elbowR: -0.1, armRz: -0.1, armL: -0.6, elbowL: -1.4, armLz: 0.6 }
+      : { ...crouch, twist: -0.5, armR: 0.9, elbowR: -1.6, armRz: -0.3, armL: -0.6, elbowL: -1.4, armLz: 0.6, headY: -0.6 };
+  }
+  if (a.kind === 'duck') {
+    if (a.t > 0.25) {
+      player.act = null; const h = player.hidden;
+      if (h) { player.x = h.x; player.z = h.z; player.fig.root.visible = false; }
+      return null;
+    }
+    return { ...crouch, thighL: -1.3, thighR: -1.3, kneeL: 2.1, kneeR: 2.1, lean: 0.9, head: -0.6, armL: -1.6, armR: -1.6, elbowL: -2.2, elbowR: -2.2 };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------- 主循环
 let last = performance.now(), elapsed = 0;
 renderer.setAnimationLoop(() => {
@@ -676,7 +702,7 @@ renderer.setAnimationLoop(() => {
     if (n.fan.visible && !seen) n.fan.visible = false;
     if (n.lantern) n.lantern.light.visible = seen;
   }
-  placeFigure(player, player.running && player.moving ? 'stand' : 'sneak', player.moving, dt);
+  placeFigure(player, player.running && player.moving ? 'dash' : 'sneak', player.moving, dt, actPose(dt));
   for (const f of world.tick) f(elapsed);
   for (const l of loot) if (!l.taken) l.ring.scale.setScalar(1 + 0.12 * Math.sin(elapsed * 4));
   exitRing.material.opacity = 0.5 + 0.3 * Math.sin(elapsed * 3);
