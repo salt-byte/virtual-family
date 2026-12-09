@@ -51,3 +51,11 @@ canvas { display: block; }
 .ntag.say.loud b { background: #FF4A3A; border-color: #5A1410; color: #FFF6E0; font-size: 18px; }
 .ntag.stir b { width: 30px; height: 30px; font-size: 18px; background: rgba(220, 232, 255, .95); }
 .ntag.stir i, .ntag.say i { background: #9FB8FF; }
+
+/* 寻物指引：屏幕边上的金箭头 */
+.garrow { position: absolute; left: 0; top: 0; pointer-events: none; }
+.garrow i { position: absolute; left: 0; top: 0; width: 0; height: 0; border-top: 14px solid transparent; border-bottom: 14px solid transparent;
+  border-left: 26px solid #FFD54F; filter: drop-shadow(0 0 2px #5A3A10) drop-shadow(0 0 6px rgba(255, 210, 80, .8)); animation: gpulse 1s ease-in-out infinite; }
+.garrow span { position: absolute; left: 0; top: 0; transform: translate(-50%, 18px); white-space: nowrap; font-family: 'ZCOOL KuaiLe', sans-serif;
+  font-size: 15px; color: #FFE7A0; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+@keyframes gpulse { 50% { opacity: .55; } }

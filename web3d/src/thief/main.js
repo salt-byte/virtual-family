@@ -934,6 +934,35 @@ function fadeFigure(n, seen, dt) {
   if (n.alpha !== a0 || !n.fadeSet) { for (const mt of n.fadeMats) mt.opacity = n.alpha; n.fadeSet = true; }
 }
 
+// ---------------------------------------------------------------------------- 寻物指引
+// 还没偷的东西不在画面里时，屏幕边上一只金箭头指过去（带名字）；东西进了画面箭头就收起来。三件都到手后改成指大门。
+const guideTmp = new THREE.Vector3();
+function makeArrow(name) { const a = document.createElement('div'); a.className = 'garrow'; a.innerHTML = `<i></i><span>${name}</span>`; tagsEl.append(a); return a; }
+const guides = loot.map(l => ({ l, el: makeArrow(l.name) }));
+const exitGuide = { el: makeArrow('大门') };
+function placeArrow(el, x, y, z, show) {
+  if (!show) { el.style.display = 'none'; return; }
+  guideTmp.set(x, y, z).project(cam);
+  let nx = guideTmp.x, ny = guideTmp.y;
+  if (guideTmp.z > 1) { nx = -nx; ny = -ny; }   // 在镜头背后：方向反过来
+  else if (Math.abs(nx) < 0.9 && Math.abs(ny) < 0.85) { el.style.display = 'none'; return; }
+  const W = innerWidth, H = innerHeight, m = 46;
+  let dx = nx * W / 2, dy = -ny * H / 2;
+  const k = Math.min((W / 2 - m) / Math.max(1e-3, Math.abs(dx)), (H / 2 - m) / Math.max(1e-3, Math.abs(dy)));
+  dx *= k; dy *= k;
+  let sx = W / 2 + dx, sy = H / 2 + dy;
+  const card = $('#quest').getBoundingClientRect();   // 别躲到左上角的清单后面
+  if (sx < card.right + 20 && sy < card.bottom + 24) { if (Math.abs(dx) * H > Math.abs(dy) * W) sy = card.bottom + 30; else sx = card.right + 30; }
+  el.style.display = '';
+  el.style.transform = `translate(${sx}px, ${sy}px)`;
+  el.firstChild.style.transform = `translate(-50%, -50%) rotate(${Math.atan2(dy, dx)}rad)`;
+}
+function updateGuides() {
+  const play = state === 'play';
+  for (const g of guides) placeArrow(g.el, g.l.x, 1.5, g.l.z, play && !g.l.taken);
+  placeArrow(exitGuide.el, EXIT.x, 1, EXIT.z, play && player.loot.length === loot.length);
+}
+
 // ---------------------------------------------------------------------------- 主循环
 let last = performance.now(), elapsed = 0;
 renderer.setAnimationLoop(() => {
@@ -975,6 +1004,7 @@ renderer.setAnimationLoop(() => {
     $('#stance').textContent = player.hidden ? `躲在${player.hidden.name}里` : player.running ? '跑（脚步响）' : '走（轻手轻脚）';
   }
   updateCamera(dt);
+  updateGuides();
   pipeline.render();
 });
 
