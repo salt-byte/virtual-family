@@ -195,7 +195,7 @@ for (const def of GUARDS) {
     const mat = new THREE.MeshBasicNodeMaterial({ color: '#FFE2A8', transparent: true, opacity: 0.55, depthWrite: false });
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), mat);
     const tip = new THREE.Mesh(new THREE.CircleGeometry(0.2, 3), mat);
-    tip.rotation.z = Math.PI / 2; tip.position.y = 0.62;   // 三角的一个角朝前
+    tip.rotation.z = -Math.PI / 2; tip.position.y = -0.62;   // 三角的一个角朝前（整组绕 x 转了 -90°，本地 -y 才是身前 +z）
     const g = new THREE.Group(); g.add(ring, tip); g.rotation.x = -Math.PI / 2; g.position.y = 0.04; g.renderOrder = 2;
     fig.root.add(g);
   }
@@ -444,16 +444,16 @@ function updateNpc(n, dt) {
   if (n.wait > 0) {
     n.wait -= dt;
     const cur = n.def.route[n.leg];
-    const want = n.base + Math.sin(n.t * 1.1) * (cur.look ?? 0);   // 到了停点慢慢转过去，不一下子拧过去
-    n.face += angleDiff(want, n.face) * (1 - Math.exp(-dt * 8));
+    const want = n.base + Math.sin(n.t * 1.1) * (cur.look ?? 0);   // 到了停点慢慢转过去，不一下子拧过去；回头那一下转得快
+    n.face += angleDiff(want, n.face) * (1 - Math.exp(-dt * (cur.back ? 14 : 8)));
     return;
   }
   if (!n.path.length) n.path = n.legs[n.leg].map(p => ({ ...p }));
   if (followPath(n, n.speed, dt)) {
     n.leg = (n.leg + 1) % n.def.route.length;
     const p = n.def.route[n.leg];
-    n.wait = p.wait ?? 0; n.base = p.face ?? n.face; n.t = 0;
-    n.path = p.wait ? [] : n.legs[n.leg].map(q => ({ ...q }));
+    n.wait = p.wait ?? p.back ?? 0; n.base = p.back ? n.face + Math.PI : (p.face ?? n.face); n.t = 0;
+    n.path = n.wait ? [] : n.legs[n.leg].map(q => ({ ...q }));
   }
 }
 
@@ -556,9 +556,9 @@ const CAP_Y = 3.95, caps = new THREE.Group(); scene.add(caps);
 const patrolDots = [];
 // 地上一串小点标出家丁走的路，停下张望的地方一个大红点。路线每圈一样，看两圈就摸得清空当。
 {
-  const pts = [], stops = [];
+  const pts = [], stops = [], backs = [];
   for (const n of npcs) if (n.kind === 'guard') {
-    for (const p of n.def.route) if (p.wait) stops.push(p);
+    for (const p of n.def.route) if (p.wait) stops.push(p); else if (p.back) backs.push(p);
     n.def.route.forEach((p, i) => {
       let a = p;
       for (const q of n.legs[i]) {
@@ -575,7 +575,7 @@ const patrolDots = [];
     im.renderOrder = 2; scene.add(im); im.userData.list = list; im.userData.shown = list.map(() => true);
     return im;
   };
-  patrolDots.push(dots(pts, 0.055, '#FFE7A0', 0.6), dots(stops, 0.17, '#E04A3A', 0.85));
+  patrolDots.push(dots(pts, 0.055, '#FFE7A0', 0.6), dots(stops, 0.17, '#E04A3A', 0.85), dots(backs, 0.14, '#FF9A2E', 0.9));
 }
 
 // ---------------------------------------------------------------------------- 关灯：没去过的屋是暗的
