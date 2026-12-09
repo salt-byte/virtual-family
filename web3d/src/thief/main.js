@@ -1,7 +1,7 @@
 // 程府夜盗：起家富户大院改成的潜入偷窃关。夜里溜进程府，避开打灯笼巡夜的家丁，别把睡着的一家人吵醒，
 // 偷走三样东西，从大门溜出去。碰撞、视线、躲柜子、追人的做法从夜里溜门搬来（geom.js、nav.js）。
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, mix, float } from 'three/tsl';
+import { pass, mrt, output, normalView, mix, float, texture, uv } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { buildHouse } from '../house.js';
@@ -227,15 +227,7 @@ const hides = HIDES.map(h => {
 // ---------------------------------------------------------------------------- 镜头：跟着小偷，拖动转，滚轮远近
 // 镜头贴近：一屏差不多一间屋带一点隔壁，人在屏幕上约十分之一高。
 const camState = { yaw: YAW, zoom: 3.2, target: new THREE.Vector3(START.x, 0, START.z) };
-let drag = null;
-renderer.domElement.addEventListener('pointerdown', e => { drag = e.clientX; renderer.domElement.setPointerCapture(e.pointerId); });
-renderer.domElement.addEventListener('pointermove', e => {
-  if (drag == null) return;
-  camState.yaw = Math.max(YAW - 1.1, Math.min(YAW + 1.1, camState.yaw - (e.clientX - drag) * 0.005));
-  drag = e.clientX;
-});
-addEventListener('pointerup', () => (drag = null));
-renderer.domElement.addEventListener('wheel', e => { camState.zoom = Math.min(5, Math.max(2, camState.zoom * (1 - e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
+// 镜头固定：不转、不缩放，只跟着小偷平移。
 const off = new THREE.Vector3();
 function updateCamera(dt) {
   camState.target.lerp(new THREE.Vector3(player.x, player.gy, player.z), 1 - Math.exp(-dt * 6));
@@ -538,6 +530,7 @@ const CAP_Y = 3.95, caps = new THREE.Group(); scene.add(caps);
 }
 
 // ---------------------------------------------------------------------------- 巡逻路线
+const patrolDots = [];
 // 地上一串小点标出家丁走的路，停下张望的地方一个大红点。路线每圈一样，看两圈就摸得清空当。
 {
   const pts = [], stops = [];
@@ -552,49 +545,91 @@ const CAP_Y = 3.95, caps = new THREE.Group(); scene.add(caps);
       }
     });
   }
-  const dots = (list, r, color, op) => {
+  const dots = (list, r, color, op) => {   // 返回 InstancedMesh，关灯时按位置一颗颗藏
     const im = new THREE.InstancedMesh(new THREE.CircleGeometry(r, 16), new THREE.MeshBasicNodeMaterial({ color, transparent: true, opacity: op, depthWrite: false }), list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), one = new THREE.Vector3(1, 1, 1);
     list.forEach((p, i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, groundY(p.x, p.z) + 0.04, p.z), q, one)));
-    im.renderOrder = 2; scene.add(im);
+    im.renderOrder = 2; scene.add(im); im.userData.list = list; im.userData.shown = list.map(() => true);
+    return im;
   };
-  dots(pts, 0.055, '#FFE7A0', 0.6);
-  dots(stops, 0.17, '#E04A3A', 0.85);
+  patrolDots.push(dots(pts, 0.055, '#FFE7A0', 0.6), dots(stops, 0.17, '#E04A3A', 0.85));
 }
 
-// ---------------------------------------------------------------------------- 关灯：没去过的地方是黑的
-// 院子上空铺一层黑格子，盖住底下所有东西（家具、家丁、视野、赃物）。走进哪间屋（院子各块也算一间），
-// 整间亮开、不再盖回去；不属于任何一间的地方（大门外、夹道）按小偷身边一圈亮开。
-// 黑格子悬在 FOG_Y 高处，镜头不是完全垂直，所以整层往镜头那边挪一点，正好对上地面的格子。
-const FOG_Y = 4.4, FC = 0.7;
+// ---------------------------------------------------------------------------- 关灯：没去过的屋是暗的
+// 院子上空罩一层半透明的深蓝，没去过的地方只剩两三成亮，墙和家具隐约看得见，像屋里没点灯只有月光。
+// 罩子的透明度来自一张低分辨率的「亮开」图：每格 0.7 米，走进哪间屋（院子各块也算一间）整间的格子开始变亮，
+// 不属于任何一间的地方（大门外、夹道）按小偷身边一圈亮开。每格的亮度 0.8 秒里慢慢升上去（灯一盏盏点起来），
+// 图再在 CPU 上模糊一遍，明暗交界软成一米来宽的过渡，不会在墙上一刀切。
+// 暗处的家丁、睡着的人、赃物、巡逻点直接藏起来（半透明罩子底下还看得出人影，会暴露位置）。
+// 罩子悬在 FOG_Y 高处，镜头不是完全垂直，所以整层往镜头那边挪一点，正好对上地面。
+const FOG_Y = 4.4, FC = 0.7, DIM = 0.82, FADE = 0.8;
 const zoneRooms = ROOMS.filter(rm => !rm.outside);
 const fog = (() => {
-  const x0 = BOUNDS.x0 - 3, z0 = BOUNDS.z0 - 3, nx = Math.ceil((BOUNDS.x1 - BOUNDS.x0 + 6) / FC), nz = Math.ceil((BOUNDS.z1 - BOUNDS.z0 + 6) / FC);
+  const M = 16, x0 = BOUNDS.x0 - M, z0 = BOUNDS.z0 - M, nx = Math.ceil((BOUNDS.x1 - BOUNDS.x0 + 2 * M) / FC), nz = Math.ceil((BOUNDS.z1 - BOUNDS.z0 + 2 * M) / FC);   // 院外也罩上，一直铺到镜头看得见的边
   const cells = [];
-  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = x0 + (i + 0.5) * FC, z = z0 + (j + 0.5) * FC;
-    cells.push({ x, z, room: zoneRooms.find(rm => x >= rm.x0 && x < rm.x1 && z >= rm.z0 && z < rm.z1)?.id ?? null, open: false });
+    cells.push({ x, z, room: zoneRooms.find(rm => x >= rm.x0 && x < rm.x1 && z >= rm.z0 && z < rm.z1)?.id ?? null, open: false, v: 0 });
   }
-  const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(FC + 0.02, FC + 0.02), new THREE.MeshBasicNodeMaterial({ color: '#04050A' }), cells.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), one = new THREE.Vector3(1, 1, 1);
-  cells.forEach((c, i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(c.x, FOG_Y, c.z), q, one)));
-  im.renderOrder = 10; im.frustumCulled = false;
-  const g = new THREE.Group(); g.add(im); scene.add(g);
-  return { g, im, cells, x0, z0, nz, rooms: new Set() };
+  const data = new Uint8Array(nx * nz * 4);
+  const tex = new THREE.DataTexture(data, nx, nz);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+  const w = nx * FC, h = nz * FC;
+  const mat = new THREE.MeshBasicNodeMaterial({ color: '#070B18', transparent: true, depthWrite: false });
+  mat.opacityNode = float(1).sub(texture(tex, uv()).r).mul(DIM);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  plane.rotation.x = -Math.PI / 2; plane.position.set(x0 + w / 2, FOG_Y, z0 + h / 2);
+  plane.renderOrder = 10; plane.frustumCulled = false;
+  const g = new THREE.Group(); g.add(plane); scene.add(g);
+  return { g, cells, data, tex, nx, nz, x0, z0, blur: new Float32Array(nx * nz), tmp: new Float32Array(nx * nz), dirty: true };
 })();
 function revealAround(x, z) {
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   const inRooms = zoneRooms.filter(rm => x > rm.x0 - 0.35 && x < rm.x1 + 0.35 && z > rm.z0 - 0.35 && z < rm.z1 + 0.35).map(rm => rm.id);
-  let changed = false;
-  fog.cells.forEach((c, i) => {
-    if (c.open) return;
-    if (c.room ? inRooms.includes(c.room) : Math.hypot(c.x - x, c.z - z) < 4) { c.open = true; fog.im.setMatrixAt(i, zero); changed = true; }
-  });
-  if (changed) fog.im.instanceMatrix.needsUpdate = true;
+  // 在屋里（院子各块也算）只亮这间；站在不属于任何屋的地方才按身边一圈亮，免得隔着墙把墙外也照亮。
+  for (const c of fog.cells) if (!c.open && (c.room ? inRooms.includes(c.room) : !inRooms.length && Math.hypot(c.x - x, c.z - z) < 4)) c.open = true;
+}
+// 每帧：开着的格子亮度往 1 走；有变化就重新模糊、写进图里。
+function stepFog(dt) {
+  let moving = false;
+  for (const c of fog.cells) if (c.open && c.v < 1) { c.v = Math.min(1, c.v + dt / FADE); moving = true; }
+  if (!moving && !fog.dirty) return;
+  fog.dirty = false;
+  const { nx, nz, blur, tmp, data } = fog;
+  fog.cells.forEach((c, k) => (blur[k] = c.v * c.v * (3 - 2 * c.v)));
+  for (let pass = 0; pass < 2; pass++) {            // 横竖各一遍 3 格平均，两遍下来过渡约一米
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      let sum = 0, n = 0; for (let d = -1; d <= 1; d++) { const ii = i + d; if (ii >= 0 && ii < nx) { sum += blur[j * nx + ii]; n++; } }
+      tmp[j * nx + i] = sum / n;
+    }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      let sum = 0, n = 0; for (let d = -1; d <= 1; d++) { const jj = j + d; if (jj >= 0 && jj < nz) { sum += tmp[jj * nx + i]; n++; } }
+      blur[j * nx + i] = sum / n;
+    }
+  }
+  // 贴图第 0 行在平面南边（转平以后 v=0 朝 +z），格子第 0 行在北边，要倒过来写。
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) data[((nz - 1 - j) * nx + i) * 4] = Math.round(blur[j * nx + i] * 255);
+  fog.tex.needsUpdate = true;
 }
 function revealed(x, z) {
   const i = Math.floor((x - fog.x0) / FC), j = Math.floor((z - fog.z0) / FC);
-  return fog.cells[i * fog.nz + j]?.open ?? true;
+  const c = fog.cells[j * fog.nx + i];
+  return c ? c.v > 0.5 : true;
+}
+// 暗处的东西藏起来，亮开以后再露面。
+function hideInDark() {
+  for (const im of patrolDots) {
+    const { list, shown } = im.userData; let changed = false;
+    list.forEach((p, i) => {
+      const on = revealed(p.x, p.z); if (on === shown[i]) return;
+      shown[i] = on; changed = true;
+      const m = new THREE.Matrix4(); im.getMatrixAt(i, m);
+      const pos = new THREE.Vector3().setFromMatrixPosition(m);
+      m.compose(pos, new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), new THREE.Vector3().setScalar(on ? 1 : 0));
+      im.setMatrixAt(i, m);
+    });
+    if (changed) im.instanceMatrix.needsUpdate = true;
+  }
+  for (const l of loot) if (!l.taken) { const on = revealed(l.x, l.z); l.mesh.visible = on; l.ring.visible = on; }
 }
 revealAround(player.x, player.z);
 
@@ -604,7 +639,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
   if (state === 'play') updatePlayer(dt);
-  revealAround(player.x, player.z);
+  revealAround(player.x, player.z); stepFog(dt); hideInDark();
   for (const n of npcs) {
     if (state === 'play') updateNpc(n, dt);
     updateSight(n, dt);
@@ -617,6 +652,8 @@ renderer.setAnimationLoop(() => {
     placeTag(n);
     const seen = revealed(n.x, n.z);
     if (!seen) n.tag.style.display = 'none';
+    n.fig.root.visible = seen;
+    if (n.fan.visible && !seen) n.fan.visible = false;
     if (n.lantern) n.lantern.light.visible = seen;
   }
   placeFigure(player, 'stand', player.moving, dt);
