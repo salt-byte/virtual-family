@@ -15,7 +15,7 @@ import { mergeStatic } from '../merge.js';
 const PITCH = 86 * Math.PI / 180;
 const YAW = 0;   // 正北朝上，墙和屏幕边对齐（起家主画面偏 14°，俯视时房间会歪）
 import { box, cyl, ball, torus } from '../kit.js';
-import { BOUNDS, SOLIDS, SIGHT, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
+import { BOUNDS, SOLIDS, SIGHT, WALL_RUNS, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
 import { move, castRay, lineOfSight, angleDiff } from './geom.js';
 import { makeNav } from './nav.js';
 import './thief.css';
@@ -244,6 +244,7 @@ function updateCamera(dt) {
   cam.lookAt(camState.target);
   const lean = FOG_Y / Math.tan(PITCH);
   fog.g.position.set(Math.sin(camState.yaw) * lean, 0, Math.cos(camState.yaw) * lean);
+  caps.position.copy(fog.g.position).multiplyScalar(CAP_Y / FOG_Y);
   cam.zoom += (camState.zoom - cam.zoom) * (1 - Math.exp(-dt * 8)); cam.updateProjectionMatrix();
   moon.target.position.copy(camState.target);
   moon.position.set(camState.target.x - 14, 26, camState.target.z - 18);
@@ -518,6 +519,24 @@ function placeTag(n) {
   n.tag.style.display = text ? '' : 'none';
 }
 
+// ---------------------------------------------------------------------------- 墙头
+// 从正上方看，矮墙、院墙都只剩一条细线，房间形状认不出来。每段墙上盖一道粗的浅色墙头、外面一圈深色描边，
+// 一眼看出哪儿是屋、门洞在哪。墙头统一浮在 CAP_Y（比所有墙都高、比关灯那层低），和关灯层一样往镜头那边挪一点对齐墙脚。
+const CAP_Y = 3.95, caps = new THREE.Group(); scene.add(caps);
+{
+  const CAP = 0.34, EDGE = 0.07;
+  const light = new THREE.MeshBasicNodeMaterial({ color: '#E6DDC8' }), dark = new THREE.MeshBasicNodeMaterial({ color: '#2A2520' });
+  for (const w of WALL_RUNS) {
+    if (w.style === 'fence') continue;
+    const cx = (w.x0 + w.x1) / 2, cz = (w.z0 + w.z1) / 2;
+    const [lx, lz] = w.axis === 'x' ? [CAP, w.z1 - w.z0] : [w.x1 - w.x0, CAP];
+    const y = CAP_Y;
+    const o = new THREE.Mesh(new THREE.BoxGeometry(lx + EDGE * 2, 0.05, lz + EDGE * 2), dark); o.position.set(cx, y, cz);
+    const c = new THREE.Mesh(new THREE.BoxGeometry(lx, 0.05, lz), light); c.position.set(cx, y + 0.03, cz);
+    caps.add(o, c);
+  }
+}
+
 // ---------------------------------------------------------------------------- 巡逻路线
 // 地上一串小点标出家丁走的路，停下张望的地方一个大红点。路线每圈一样，看两圈就摸得清空当。
 {
@@ -547,7 +566,7 @@ function placeTag(n) {
 // 院子上空铺一层黑格子，盖住底下所有东西（家具、家丁、视野、赃物）。走进哪间屋（院子各块也算一间），
 // 整间亮开、不再盖回去；不属于任何一间的地方（大门外、夹道）按小偷身边一圈亮开。
 // 黑格子悬在 FOG_Y 高处，镜头不是完全垂直，所以整层往镜头那边挪一点，正好对上地面的格子。
-const FOG_Y = 4, FC = 0.7;
+const FOG_Y = 4.4, FC = 0.7;
 const zoneRooms = ROOMS.filter(rm => !rm.outside);
 const fog = (() => {
   const x0 = BOUNDS.x0 - 3, z0 = BOUNDS.z0 - 3, nx = Math.ceil((BOUNDS.x1 - BOUNDS.x0 + 6) / FC), nz = Math.ceil((BOUNDS.z1 - BOUNDS.z0 + 6) / FC);

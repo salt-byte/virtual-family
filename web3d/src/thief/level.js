@@ -10,6 +10,7 @@ export const BOUNDS = { x0: C.x0 - 0.6, z0: C.z0 - 0.6, x1: C.x1 + 0.6, z1: C.z1
 // ---------------------------------------------------------------------------- 墙
 // 屋墙（tall / low）在游戏里都是整面墙：low 只是为了镜头看得进屋画矮了。院墙也挡视线；篱笆只挡人。
 export const SOLIDS = [], SIGHT = [];
+export const WALL_RUNS = [];   // 每段墙（门洞之间）：画墙头用
 for (const w of WALLS) {
   const t = Math.max(w.t ?? 0.2, 0.16);
   const cuts = [...w.doors].sort((a, b) => a[0] - b[0]);
@@ -26,6 +27,7 @@ for (const w of WALLS) {
       : { x0: r0 - e0, x1: r1 + e1, z0: w.at - t / 2, z1: w.at + t / 2 };
     SOLIDS.push(b);
     if (w.style !== 'fence') SIGHT.push(b);
+    WALL_RUNS.push({ ...b, axis: w.axis, style: w.style, h: w.h ?? 0.55 });
   }
 }
 // 大门外那条路的边：左右和南边各一道看不见的墙。
