@@ -554,17 +554,18 @@ const CAP_Y = 3.95, caps = new THREE.Group(); scene.add(caps);
 
 // ---------------------------------------------------------------------------- 巡逻路线
 const patrolDots = [];
-// 地上一串小点标出家丁走的路，停下张望的地方一个大红点。路线每圈一样，看两圈就摸得清空当。
+// 地上一串均匀的小点标出家丁走的路。哪儿停、哪儿回头不标，得自己看他走两圈摸出来。
 {
-  const pts = [], stops = [], backs = [];
+  const pts = [];
   for (const n of npcs) if (n.kind === 'guard') {
-    for (const p of n.def.route) if (p.wait) stops.push(p); else if (p.back) backs.push(p);
+    let carry = 0.45;   // 整圈连着量间距，路线点上不留痕迹
     n.def.route.forEach((p, i) => {
       let a = p;
       for (const q of n.legs[i]) {
         const d = Math.hypot(q.x - a.x, q.z - a.z);
-        for (let t = 0.45; t < d; t += 0.45) pts.push({ x: a.x + (q.x - a.x) * t / d, z: a.z + (q.z - a.z) * t / d });
-        a = q;
+        let t = carry;
+        for (; t < d; t += 0.45) pts.push({ x: a.x + (q.x - a.x) * t / d, z: a.z + (q.z - a.z) * t / d });
+        carry = t - d; a = q;
       }
     });
   }
@@ -575,7 +576,7 @@ const patrolDots = [];
     im.renderOrder = 2; scene.add(im); im.userData.list = list; im.userData.shown = list.map(() => true);
     return im;
   };
-  patrolDots.push(dots(pts, 0.055, '#FFE7A0', 0.6), dots(stops, 0.17, '#E04A3A', 0.85), dots(backs, 0.14, '#FF9A2E', 0.9));
+  patrolDots.push(dots(pts, 0.055, '#FFE7A0', 0.6));
 }
 
 // ---------------------------------------------------------------------------- 关灯：没去过的屋是暗的
