@@ -444,7 +444,8 @@ function updateNpc(n, dt) {
   if (n.wait > 0) {
     n.wait -= dt;
     const cur = n.def.route[n.leg];
-    n.face = n.base + Math.sin(n.t * 1.1) * (cur.look ?? 0);
+    const want = n.base + Math.sin(n.t * 1.1) * (cur.look ?? 0);   // 到了停点慢慢转过去，不一下子拧过去
+    n.face += angleDiff(want, n.face) * (1 - Math.exp(-dt * 8));
     return;
   }
   if (!n.path.length) n.path = n.legs[n.leg].map(p => ({ ...p }));
