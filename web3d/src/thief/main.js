@@ -1,7 +1,8 @@
 // 程府夜盗：起家富户大院改成的潜入偷窃关。夜里溜进程府，避开打灯笼巡夜的家丁，别把睡着的一家人吵醒，
 // 偷走三样东西，从大门溜出去。碰撞、视线、躲柜子、追人的做法从夜里溜门搬来（geom.js、nav.js）。
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, mix, float, texture, uv } from 'three/tsl';
+import { pass, mrt, output, normalView, mix, float, texture, uv, vec2, vec3, vec4, uniform, getViewPosition, positionWorld, dot, smoothstep } from 'three/tsl';
+import { YAW, PITCH, TO_CAM } from '../view.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { buildHouse } from '../house.js';
@@ -11,9 +12,7 @@ import { groundY, ROOMS } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
 import { mergeStatic } from '../merge.js';
-// 俯视：从头顶正上方往下看（起家主画面是 40°，这里 86°）。
-const PITCH = 86 * Math.PI / 180;
-const YAW = 0;   // 正北朝上，墙和屏幕边对齐（起家主画面偏 14°，俯视时房间会歪）
+// 2.5D：和起家主画面同一个斜角（俯角 40°、偏 14°，view.js），看得见墙和家具的正面。镜头固定，只跟着小偷走。
 import { box, cyl, ball, torus } from '../kit.js';
 import { BOUNDS, SOLIDS, SIGHT, WALL_RUNS, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
 import { move, castRay, lineOfSight, angleDiff } from './geom.js';
@@ -60,7 +59,15 @@ scenePass.setMRT(mrt({ output, normal: normalView }));
 const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), cam);
 aoPass.resolutionScale = 0.5;
 aoPass.radius.value = 0.6; aoPass.distanceExponent.value = 1.2; aoPass.scale.value = 1.3;
-const col = scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.6));
+const lit = scenePass.getTextureNode('output').mul(mix(float(1), aoPass.getTextureNode().r, 0.6));
+// 关灯：每个像素按它在地上的位置（从深度反推世界坐标）查「亮过没有」那张图，没亮过的压暗。斜着看墙和人也各按自己站的地方算。
+const camWorld = uniform(new THREE.Matrix4()), camProjInv = uniform(new THREE.Matrix4());
+const fogMap = { tex: null, x0: uniform(0), z0: uniform(0), w: uniform(1), h: uniform(1) };
+const fogTexNode = texture(new THREE.DataTexture(new Uint8Array(4), 1, 1));
+const vpos = getViewPosition(uv(), scenePass.getTextureNode('depth').r, camProjInv);
+const wpos = camWorld.mul(vec4(vpos, 1)).xyz;
+const seen = fogTexNode.sample(vec2(wpos.x.sub(fogMap.x0).div(fogMap.w), float(1).sub(wpos.z.sub(fogMap.z0).div(fogMap.h)))).r;
+const col = mix(lit, vec3(0.027, 0.043, 0.094), float(1).sub(seen).mul(0.82));
 const glow = bloom(col, 0.5, 0.5, 0.88);
 pipeline.outputNode = col.add(glow);
 
@@ -95,7 +102,17 @@ function stripOverhead(root) {
   for (const o of gone) o.removeFromParent();
 }
 stripOverhead(world.group);
-settled().then(() => { stripOverhead(world.group); mergeStatic(world.group); });
+// 剖开挡住小偷的墙：墙、高柜子在小偷和镜头之间、又高过 0.9 米的那一截挖掉，像把前面的墙矮下去，看得见人。边是干净的一刀，不抖。
+const cutAt = uniform(new THREE.Vector3(0, -1000, 0)), toCam = vec3(TO_CAM.x, TO_CAM.y, TO_CAM.z);
+const cutKeep = (() => {
+  const d = positionWorld.sub(cutAt), along = dot(d, toCam), perp = d.sub(toCam.mul(along)).length();
+  return perp.greaterThan(1.5).or(along.lessThan(0.3)).or(positionWorld.y.lessThan(0.9));
+})();
+function cutaway(root) {
+  const done = new Set();
+  root.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (!done.has(m)) { done.add(m); m.maskNode = cutKeep; m.needsUpdate = true; } });
+}
+settled().then(() => { stripOverhead(world.group); mergeStatic(world.group); cutaway(world.group); });
 
 // 屋里的灯比真光源多：固定几个真光源，跟着小偷挪到离他最近的那几盏灯上。
 const allLamps = world.lamps.map(l => ({ ...l, p: l.parent.localToWorld(new THREE.Vector3(l.x, l.y, l.z)) }));
@@ -243,13 +260,13 @@ const camState = { yaw: YAW, zoom: 4.2, target: new THREE.Vector3(START.x, 0, ST
 // 镜头固定：不转、不缩放，只跟着小偷平移。
 const off = new THREE.Vector3();
 function updateCamera(dt) {
+  if (camState.free) { cam.updateMatrixWorld(); camWorld.value.copy(cam.matrixWorld); camProjInv.value.copy(cam.projectionMatrixInverse); return; }   // 截图调试用：外面自己摆镜头
   camState.target.lerp(new THREE.Vector3(player.x, player.gy, player.z), 1 - Math.exp(-dt * 6));
   off.set(Math.cos(PITCH) * Math.sin(camState.yaw), Math.sin(PITCH), Math.cos(PITCH) * Math.cos(camState.yaw)).multiplyScalar(45);
   cam.position.copy(camState.target).add(off);
   cam.lookAt(camState.target);
-  const lean = FOG_Y / Math.tan(PITCH);
-  fog.g.position.set(Math.sin(camState.yaw) * lean, 0, Math.cos(camState.yaw) * lean);
-  caps.position.copy(fog.g.position).multiplyScalar(CAP_Y / FOG_Y);
+  cutAt.value.set(player.x, player.gy + 1.1, player.z);
+  cam.updateMatrixWorld(); camWorld.value.copy(cam.matrixWorld); camProjInv.value.copy(cam.projectionMatrixInverse);
   cam.zoom += (camState.zoom - cam.zoom) * (1 - Math.exp(-dt * 8)); cam.updateProjectionMatrix();
   moon.target.position.copy(camState.target);
   moon.position.set(camState.target.x - 14, 26, camState.target.z - 18);
@@ -537,7 +554,7 @@ function placeTag(n) {
 // ---------------------------------------------------------------------------- 墙头
 // 从正上方看，矮墙、院墙都只剩一条细线，房间形状认不出来。每段墙上盖一道粗的浅色墙头、外面一圈深色描边，
 // 一眼看出哪儿是屋、门洞在哪。墙头统一浮在 CAP_Y（比所有墙都高、比关灯那层低），和关灯层一样往镜头那边挪一点对齐墙脚。
-const CAP_Y = 3.95, caps = new THREE.Group(); scene.add(caps);
+const CAP_Y = 3.95, caps = new THREE.Group();   // 2.5D 看得见墙本身，浮着的墙头不再放进场景
 {
   const CAP = 0.34, EDGE = 0.07;
   const light = new THREE.MeshBasicNodeMaterial({ color: '#E6DDC8' }), dark = new THREE.MeshBasicNodeMaterial({ color: '#2A2520' });
@@ -585,7 +602,7 @@ const patrolDots = [];
 // 不属于任何一间的地方（大门外、夹道）按小偷身边一圈亮开。每格的亮度 0.8 秒里慢慢升上去（灯一盏盏点起来），
 // 图再在 CPU 上模糊一遍，明暗交界软成一米来宽的过渡，不会在墙上一刀切。
 // 暗处的家丁、睡着的人、赃物、巡逻点直接藏起来（半透明罩子底下还看得出人影，会暴露位置）。
-// 罩子悬在 FOG_Y 高处，镜头不是完全垂直，所以整层往镜头那边挪一点，正好对上地面。
+// 压暗在后期里按像素的世界坐标做（见渲染那段），不再是一层悬空的罩子。
 const FOG_Y = 4.4, FC = 0.7, DIM = 0.82, FADE = 0.8;
 const zoneRooms = ROOMS.filter(rm => !rm.outside);
 const fog = (() => {
@@ -599,13 +616,8 @@ const fog = (() => {
   const tex = new THREE.DataTexture(data, nx, nz);
   tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
   const w = nx * FC, h = nz * FC;
-  const mat = new THREE.MeshBasicNodeMaterial({ color: '#070B18', transparent: true, depthWrite: false });
-  mat.opacityNode = float(1).sub(texture(tex, uv()).r).mul(DIM);
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-  plane.rotation.x = -Math.PI / 2; plane.position.set(x0 + w / 2, FOG_Y, z0 + h / 2);
-  plane.renderOrder = 10; plane.frustumCulled = false;
-  const g = new THREE.Group(); g.add(plane); scene.add(g);
-  return { g, cells, data, tex, nx, nz, x0, z0, blur: new Float32Array(nx * nz), tmp: new Float32Array(nx * nz), dirty: true };
+  fogTexNode.value = tex; fogMap.x0.value = x0; fogMap.z0.value = z0; fogMap.w.value = w; fogMap.h.value = h;
+  return { cells, data, tex, nx, nz, x0, z0, blur: new Float32Array(nx * nz), tmp: new Float32Array(nx * nz), dirty: true };
 })();
 function revealAround(x, z) {
   const inRooms = zoneRooms.filter(rm => x > rm.x0 - 0.35 && x < rm.x1 + 0.35 && z > rm.z0 - 0.35 && z < rm.z1 + 0.35).map(rm => rm.id);
@@ -721,4 +733,4 @@ renderer.setAnimationLoop(() => {
   pipeline.render();
 });
 
-window.__game = { player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };
+window.__game = { cam, scene, THREE, player, npcs, loot, camState, get state() { return state; }, start, end, SOLIDS, SIGHT, nav };
