@@ -889,7 +889,10 @@ function hideInDark() {
     });
     if (changed) im.instanceMatrix.needsUpdate = true;
   }
-  for (const l of loot) if (!l.taken) l.mesh.visible = revealed(l.reach.x, l.reach.z);   // 按站着拿的地方算：东西贴着后墙，那一格常常算不进屋里
+  for (const l of loot) if (!l.taken) {   // 东西本身进了屋才露面；头顶的金菱形一直在，指着该去哪儿
+    const vis = revealed(l.reach.x, l.reach.z), inner = l.mesh.children[0];
+    l.mesh.visible = true; for (const c of inner.children) c.visible = vis || c === inner.userData.mark;
+  }   // 按站着拿的地方算：东西贴着后墙，那一格常常算不进屋里
 }
 revealAround(player.x, player.z);
 
@@ -900,7 +903,7 @@ function actPose(dt) {
   a.t += dt;
   const crouch = { thighL: -0.95, thighR: -0.95, kneeL: 1.65, kneeR: 1.65, lean: 0.55, head: -0.3 };
   if (a.kind === 'snatch') {
-    if (a.t > 0.17 && !a.held) { a.held = true; player.fig.j.elbowR.attach(a.l.mesh); a.l.mesh.position.set(0, -0.32, 0.06); a.l.mesh.scale.setScalar(0.7); }   // 抓到手里
+    if (a.t > 0.17 && !a.held) { a.held = true; player.fig.j.elbowR.attach(a.l.mesh); a.l.mesh.position.set(0, -0.32, 0.06); a.l.mesh.scale.setScalar(0.7); const inner = a.l.mesh.children[0]; inner.children.forEach((c, i) => (c.visible = i === 0)); }   // 抓到手里
     if (a.t > 0.3 && !a.stuffed) { a.stuffed = true; a.l.mesh.visible = false; player.sack.scale.setScalar(0.7 + 0.15 * player.loot.length); }
     if (a.t > 0.65) { player.act = null; return null; }
     return a.t < 0.3

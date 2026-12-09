@@ -64,18 +64,52 @@ function star() {
   m.renderOrder = 6; return m;
 }
 
+// 一圈柔光：贴着东西的暖金色光晕，叠加着画、不被别的东西挡住，暗处也一眼看见。
+function haloTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,236,170,1)'); r.addColorStop(0.35, 'rgba(255,205,90,.55)'); r.addColorStop(1, 'rgba(255,190,60,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+let HALO = null;
+function halo(size) {
+  HALO ??= haloTex();
+  const m = new THREE.Sprite(new THREE.SpriteNodeMaterial({ map: HALO, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
+  m.scale.setScalar(size); m.renderOrder = 5; return m;
+}
+// 头顶一颗上下跳的金色菱形，像「这儿有东西」的记号；隔着墙也看得见（东西本身要进了屋才露面）。
+function marker() {
+  const g = new THREE.Group();
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), new THREE.MeshBasicNodeMaterial({ color: '#FFD54F', depthTest: false, transparent: true }));
+  gem.scale.set(1, 1.5, 1); gem.renderOrder = 7; g.add(gem);
+  const rim = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), new THREE.MeshBasicNodeMaterial({ color: '#5A3A10', depthTest: false, transparent: true, side: THREE.BackSide }));
+  rim.scale.set(1, 1.5, 1); rim.renderOrder = 6; g.add(rim);
+  const aura = halo(0.9); aura.renderOrder = 5; g.add(aura);
+  return g;
+}
+
 export function buildLoot(look) {
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const smoke = [];
   const h = look === 'box' ? jewelBox(body) : look === 'censer' ? censer(body, smoke) : ruyi(body);
   body.traverse(o => { if (o.isMesh) o.castShadow = true; });
   const glint = star(); glint.position.set(0.1, h + 0.08, 0.05); root.add(glint);
+  const glint2 = star(); glint2.position.set(-0.12, h * 0.5, 0.08); root.add(glint2);
+  const glow = halo(1.1); glow.position.y = h * 0.5; root.add(glow);
+  const mark = marker(); mark.position.y = h + 0.75; root.add(mark);
+  root.userData.mark = mark;
   const ph = Math.random() * 6;
   root.userData.tick = (t, cam) => {
     body.position.y = 0.015 + Math.sin(t * 2 + ph) * 0.012;                                // 轻轻浮
     const k = ((t + ph) % 2.2) / 2.2, a = k < 0.25 ? Math.sin(k / 0.25 * Math.PI) : 0;    // 每 2.2 秒亮一下
-    glint.material.opacity = a * 0.95; glint.scale.setScalar(0.4 + a * 0.9);
+    glint.material.opacity = a * 0.95; glint.scale.setScalar(0.6 + a * 1.4);
     glint.quaternion.copy(cam.quaternion); glint.rotateZ(t * 0.8);
+    const k2 = ((t + ph + 1.1) % 2.2) / 2.2, a2 = k2 < 0.25 ? Math.sin(k2 / 0.25 * Math.PI) : 0;
+    glint2.material.opacity = a2 * 0.9; glint2.scale.setScalar(0.5 + a2 * 1.1);
+    glint2.quaternion.copy(cam.quaternion); glint2.rotateZ(-t);
+    glow.material.opacity = 0.55 + 0.35 * Math.sin(t * 3 + ph);   // 一直呼吸着发光
+    mark.position.y = h + 0.75 + Math.abs(Math.sin(t * 3 + ph)) * 0.18; mark.rotation.y = t * 1.5;
     for (const p of smoke) {
       const u = (t * 0.25 + p.userData.k) % 1;
       p.position.set(Math.sin(u * 7 + p.userData.k * 9) * 0.03, 0.4 + u * 0.45, 0);
