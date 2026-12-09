@@ -186,6 +186,14 @@ export class Figure {
       }
       return t;
     }
+    if (pose === 'hugL' || pose === 'hugR') {   // 背贴墙：身子挺直往后靠，两臂摊开平贴在墙上，头扭向要去的那边；挪的时候两腿交替一提一放，螃蟹步
+      const dir = pose === 'hugR' ? 1 : -1, s = Math.sin(ph * 1.3);
+      t.lean = -0.1; t.head = 0.05; t.headY = 0.85 * dir;
+      t.armL = t.armR = 0.3; t.armLz = 1.25; t.armRz = -1.25; t.elbowL = t.elbowR = -0.25;
+      t.thighL = t.thighR = -0.25; t.kneeL = t.kneeR = 0.45;
+      if (moving) { t.thighL -= 0.3 * Math.max(0, s); t.kneeL += 0.6 * Math.max(0, s); t.thighR -= 0.3 * Math.max(0, -s); t.kneeR += 0.6 * Math.max(0, -s); t.side = 0.06 * s; }
+      return t;
+    }
     if (pose === 'dash' && moving) {   // 跑：弓着腰往前冲，两臂大甩
       const s = Math.sin(ph);
       t.lean = 0.45; t.head = -0.3;
@@ -231,7 +239,7 @@ export class Figure {
     j.torso.scale.y = 1 + 0.012 * Math.sin(ph * (moving ? 0 : 0.8));
     const B = this.B;
     const seated = SEATED.includes(pose) && !moving;
-    if (moving && pose !== 'sneak') j.pelvis.position.y = B.HIP - (pose === 'dash' ? 0.06 : 0) + Math.abs(Math.cos(ph)) * 0.03;
+    if (moving && pose !== 'sneak' && pose !== 'hugL' && pose !== 'hugR') j.pelvis.position.y = B.HIP - (pose === 'dash' ? 0.06 : 0) + Math.abs(Math.cos(ph)) * 0.03;
     else if (!seated) {   // 站着：骨盆高度跟着腿走，蹲下、弓步时脚还踩在地上
       const Lt = B.HIP - B.KNEE, Ls = B.KNEE - B.ANKLE;
       const h = th => Lt * Math.cos(c[th]) + Ls * Math.cos(c[th] + c[th === 'thighL' ? 'kneeL' : 'kneeR']);

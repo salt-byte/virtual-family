@@ -106,7 +106,7 @@ stripOverhead(world.group);
 const cutAt = uniform(new THREE.Vector3(0, -1000, 0)), toCam = vec3(TO_CAM.x, TO_CAM.y, TO_CAM.z);
 const cutKeep = (() => {
   const d = positionWorld.sub(cutAt), along = dot(d, toCam), perp = d.sub(toCam.mul(along)).length();
-  return perp.greaterThan(1.5).or(along.lessThan(0.3)).or(positionWorld.y.lessThan(0.9));
+  return perp.greaterThan(1.15).or(along.lessThan(0.4)).or(positionWorld.y.lessThan(0.9));
 })();
 function cutaway(root) {
   const done = new Set();
@@ -151,7 +151,7 @@ function makeTag() { const t = document.createElement('div'); t.className = 'nta
 
 // 小偷：一身黑，背个布袋，偷到东西布袋就鼓起来。
 const player = {
-  x: START.x, z: START.z, face: START.face, gy: 0, ph: 0, hidden: null, loot: [], moving: false, running: false,
+  x: START.x, z: START.z, face: START.face, gy: 0, ph: 0, hug: 0, hidden: null, loot: [], moving: false, running: false,
   // 夜行衣：紧袖深靛短衣、深色裤扎浅色绑腿、深头巾蒙面；红布带、红头巾结、浅色交领和布袋是从上面认出自己的亮点。
   fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#283049', trim: '#283049', collar: '#D8CDB4', belt: '#C0392B', bottom: '#20263A', leggings: '#C9BEA6', shoe: '#111', hairStyle: 'wrap', wrap: '#1C2236', wrapTie: '#C0392B', mask: '#1C2236' } }, 1.25),
 };
@@ -353,20 +353,51 @@ function hear(n, src) {   // 听见动静：走过去看看
 
 // ---------------------------------------------------------------------------- 每帧：小偷
 const WALK = 1.9, RUN = 3.5;
+// 贴墙：离墙不到一拳、没在跑，就转过身背靠着墙；按方向键顺着墙横着挪，往外走就离开墙。贴着墙的人不显眼，家丁疑心涨得慢三成。
+const HUG_GAP = 0.12;
+function nearestWall(x, z) {
+  let best = null;
+  for (const w of WALL_RUNS) {
+    if (w.style === 'fence') continue;
+    const cx = Math.max(w.x0, Math.min(x, w.x1)), cz = Math.max(w.z0, Math.min(z, w.z1)), d = Math.hypot(x - cx, z - cz);
+    if (d > 1e-4 && (!best || d < best.d)) best = { d, nx: (x - cx) / d, nz: (z - cz) / d };
+  }
+  return best;
+}
 function updatePlayer(dt) {
   player.moving = false;
-  if (player.hidden) return;
+  if (player.hidden) { player.hug = 0; return; }
+  const w = nearestWall(player.x, player.z), near = w && w.d < R + HUG_GAP && !player.act;
   let fx = 0, fz = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) fz -= 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) fz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) fx -= 1;
   if (keys.has('KeyD') || keys.has('ArrowRight')) fx += 1;
-  if (!fx && !fz) return;
+  const turnTo = (a, k) => { player.face += angleDiff(a, player.face) * (1 - Math.exp(-dt * k)); };
+  if (!fx && !fz) {   // 站着：贴着墙就一直贴着
+    if (player.hug && near) turnTo(Math.atan2(w.nx, w.nz), 12); else player.hug = 0;
+    return;
+  }
   const n = Math.hypot(fx, fz); fx /= n; fz /= n;
   // 方向跟着镜头：W 往画面里走
   const s = Math.sin(camState.yaw), c = Math.cos(camState.yaw);
   const dx = fx * c + fz * s, dz = -fx * s + fz * c;
   player.running = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const out = near ? dx * w.nx + dz * w.nz : 1;
+  if (near && !player.running && out < 0.4) {   // 贴墙：只留顺着墙的那一截，再轻轻往墙上靠着别离开
+    const tx = dx - out * w.nx, tz = dz - out * w.nz, tl = Math.hypot(tx, tz);
+    turnTo(Math.atan2(w.nx, w.nz), 12);
+    const fc = Math.cos(player.face), fs = Math.sin(player.face);
+    if (tl > 0.25) {
+      const sp = WALK * 0.75;
+      move(player, R, (tx / tl) * sp * dt - w.nx * 0.3 * dt, (tz / tl) * sp * dt - w.nz * 0.3 * dt, SOLIDS, npcs.filter(m => m.mode !== 'sleep').map(m => ({ x: m.x, z: m.z, r: R })));
+      player.hug = Math.sign(tx * fc - tz * fs) || player.hug || 1;
+      player.moving = true; player.ph += dt * sp * 3.4;
+      noise(player, 1.1, dt * 0.2);
+    } else player.hug = player.hug || 1;
+    return;
+  }
+  player.hug = 0;
   const sp = player.running ? RUN : WALK;
   const circles = npcs.filter(m => m.mode !== 'sleep').map(m => ({ x: m.x, z: m.z, r: R }));
   move(player, R, dx * sp * dt, dz * sp * dt, SOLIDS, circles);
@@ -505,7 +536,7 @@ function updateSight(n, dt) {
       if (d < CATCH_DIST + 0.05) { seen = true; n.suspicion = 1; }
       else if (d < n.range && offA < half && lineOfSight(n, player, near)) {
         seen = true;
-        n.suspicion += n.mode === 'search' ? 1 : dt * (0.45 + 1.7 * (1 - d / n.range)) * (player.running ? 1.6 : 1);
+        n.suspicion += n.mode === 'search' ? 1 : dt * (0.45 + 1.7 * (1 - d / n.range)) * (player.running ? 1.6 : player.hug ? 0.7 : 1);
       }
     }
     if (!seen) n.suspicion = Math.max(0, n.suspicion - dt * 0.3);
@@ -721,7 +752,7 @@ renderer.setAnimationLoop(() => {
     if (n.fan.visible && !seen) n.fan.visible = false;
     if (n.lantern) n.lantern.light.visible = seen;
   }
-  placeFigure(player, player.running && player.moving ? 'dash' : 'sneak', player.moving, dt, actPose(dt));
+  placeFigure(player, player.hug ? (player.hug > 0 ? 'hugR' : 'hugL') : player.running && player.moving ? 'dash' : 'sneak', player.moving, dt, actPose(dt));
   for (const f of world.tick) f(elapsed);
   for (const l of loot) if (!l.taken) l.ring.scale.setScalar(1 + 0.12 * Math.sin(elapsed * 4));
   exitRing.material.opacity = 0.5 + 0.3 * Math.sin(elapsed * 3);
