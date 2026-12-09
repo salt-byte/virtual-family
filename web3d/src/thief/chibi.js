@@ -9,6 +9,10 @@ import { Figure } from '../people.js';
 // 尺寸（米，脚底为 0）：头占一大半。
 const CB = { ANKLE: 0.07, KNEE: 0.2, HIP: 0.36, WAIST: 0.4, SHOULDER: 0.66, NECK: 0.7, HEAD_C: 0.98, HEAD_R: 0.3,
   ARM_Y: 0.19, LEG_Y: 0.085, ELBOW: 0.49, WRIST: 0.37, ARM_R: 0.058, LEG_R: 0.07, BODY: [0.34, 0.4] };
+// 眼睛样式（?eyes= 可以临时换着看）：bean 黑豆眼、beanhl 黑豆加一点高光（默认）、narrow 细长眼（小偷默认）。
+const EYES_Q = typeof location !== 'undefined' && new URLSearchParams(location.search).get('eyes'), EYES = EYES_Q || 'beanhl';
+const EX = 0.082;   // 两眼离中线多远
+const surf = (x, dy) => Math.sqrt(Math.max(0, 0.09 - (x / 1.08) ** 2 - dy * dy));   // 脸面（半径 0.3、横向 1.08 倍的球）在 (x, dy) 处往前多少
 const SIZE = { child: 0.8, grandpa: 0.95, grandma: 0.93, mother: 0.98, father: 1 };
 const JOINTS = ['thighL', 'thighR', 'kneeL', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR', 'armLz', 'armRz', 'head', 'lean', 'twist', 'side', 'headY', 'headZ'];
 
@@ -75,10 +79,10 @@ export class Chibi {
     sph(neck, R, 0, hy, 0, k.skin, { s: [1.08, 1, 1] });
     for (const s of [-1, 1]) {
       sph(neck, 0.05, s * R * 1.04, hy - 0.03, 0, k.skin, { s: [0.5, 0.95, 0.7] });                                   // 耳朵
-      sph(neck, 0.044, s * 0.105, hy - 0.025, R * 0.9, '#221A1E', { s: [0.78, 1.15, 0.55], line: false, plain: true });  // 眼睛
-      sph(neck, 0.013, s * 0.105 + 0.013, hy + 0.0, R * 0.9 + 0.024, '#FFFFFF', { line: false, plain: true, shadow: false });   // 眼睛里的高光
+      this.eye(neck, s, hy, R, k);
       if (!k.mask) {
-        bx(neck, 0.065, 0.016, 0.012, s * 0.11, hy + 0.07, R * 0.95, k.brow ?? k.hair ?? '#2A2220', { rz: -s * 0.12, line: false, plain: true });   // 眉毛
+        const ex = s * EX, ey = hy + 0.035, ez = surf(ex, 0.035) - 0.002;
+        bx(neck, 0.05, 0.012, 0.01, ex, ey, ez, k.brow ?? k.hair ?? '#2A2220', { rz: k.stern ? s * 0.28 : -s * 0.1, ry: Math.atan2(ex / 1.08, ez), line: false, plain: true });   // 眉毛：家丁眉头往下压一点，凶
         sph(neck, 0.04, s * 0.18, hy - 0.085, R * 0.82, '#F4A6A0', { s: [1, 0.6, 0.35], line: false, plain: true, shadow: false });   // 红脸蛋
       }
     }
@@ -120,6 +124,26 @@ export class Chibi {
     this.cur = Object.fromEntries(JOINTS.map(n => [n, 0]));
     this.height = (B.HEAD_C + R) * this.S;
     root.traverse(o => { if (o.isMesh) o.userData.figure = this; });
+  }
+
+  // 眼睛：贴着脸面的一对小黑豆，稍微竖着一点，在头的中线略下、两眼挨得近一点。
+  // 小偷蒙着面，只从缝里露一双细长眼（有点贼）；睡着的人换成两道往下弯的线（setEyes）。
+  eye(g, s, hy, R, k) {
+    const style = EYES_Q || (k.mask ? 'narrow' : EYES);
+    const x = s * EX, dy = k.mask ? -0.02 : -0.045, z = surf(x, dy);
+    const ry = Math.atan2(x / 1.08, z), rx = -Math.atan2(dy, z);
+    const open = new THREE.Group(); open.position.set(x, hy + dy, z - 0.003); open.rotation.set(rx, ry, 0); g.add(open);
+    const dark = k.eye ?? '#1E1618';
+    if (style === 'narrow') add(open, new THREE.SphereGeometry(0.034, 20, 12), dark, 0, 0, 0, { s: [1.15, 0.42, 0.28], rz: s * 0.16, line: false, plain: true });
+    else add(open, new THREE.SphereGeometry(0.028, 20, 12), dark, 0, 0, 0, { s: [0.82, 1.12, 0.28], line: false, plain: true });
+    if (style === 'beanhl') add(open, new THREE.SphereGeometry(0.0075, 10, 8), '#FFFFFF', 0.008, 0.012, 0.008, { line: false, plain: true, shadow: false });
+    const shut = new THREE.Group(); shut.position.copy(open.position); shut.rotation.copy(open.rotation); shut.visible = false; g.add(shut);
+    add(shut, new THREE.TorusGeometry(0.026, 0.0065, 6, 14, Math.PI), dark, 0, 0.006, 0.004, { rz: Math.PI, line: false, plain: true });
+    (this.eyes ??= []).push({ open, shut });
+  }
+  setEyes(closed) {
+    if (this.eyesClosed === closed) return; this.eyesClosed = closed;
+    for (const e of this.eyes ?? []) { e.open.visible = !closed; e.shut.visible = closed; }
   }
 
   // 头发、头巾、冠、蒙面。都比脑袋大一圈、往后上方挪，前面不挡眼睛。

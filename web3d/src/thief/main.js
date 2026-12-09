@@ -204,7 +204,7 @@ function makeLantern(fig) {
 const npcs = [];
 for (const def of GUARDS) {
   const p0 = def.route[0];
-  const fig = addFigure({ id: def.id, name: def.name, body: 'father', look: def.look });
+  const fig = addFigure({ id: def.id, name: def.name, body: 'father', look: { ...def.look, stern: true } });
   const n = { kind: 'guard', def, name: def.name, fig, x: p0.x, z: p0.z, face: p0.face ?? 0, base: p0.face ?? 0, gy: 0, ph: 0,
     mode: 'route', leg: 0, wait: p0.wait ?? 0, t: 0, path: [], suspicion: 0, range: 7, half: 0.72, speed: def.speed };
   n.lantern = makeLantern(fig);
@@ -806,6 +806,7 @@ renderer.setAnimationLoop(() => {
     if (state === 'play') updateNpc(n, dt);
     updateSight(n, dt);
     const lying = n.mode === 'sleep' || (n.mode === 'rise' && n.t < 0.4) || (n.mode === 'lie' && n.t > 0.4);
+    n.fig.setEyes?.(lying);
     placeFigure(n, lying ? 'lie' : 'stand', n.walking, dt);
     if (n.lantern) {
       n.lantern.g.getWorldPosition(n.lantern.light.position); n.lantern.light.position.y -= 0.2;
