@@ -11,8 +11,9 @@ import { groundY } from '../plan.js';
 import { texturize } from '../textures.js';
 import { settled } from '../models.js';
 import { mergeStatic } from '../merge.js';
-import { YAW, PITCH } from '../view.js';
-import { setFocus } from '../xray.js';
+import { YAW } from '../view.js';
+// 俯视：差不多从头顶正上方往下看（起家主画面是 40°，这里 74°）。
+const PITCH = 74 * Math.PI / 180;
 import { box, cyl, ball, torus } from '../kit.js';
 import { BOUNDS, SOLIDS, SIGHT, HIDES, LOOT, START, EXIT, GUARDS, SLEEPERS } from './level.js';
 import { move, castRay, lineOfSight, angleDiff } from './geom.js';
@@ -71,7 +72,30 @@ world.group.updateMatrixWorld(true);
 texturize(world);
 scene.background = new THREE.Color('#2A3558');
 for (const g of theme.glows) g.emissiveIntensity = 2.6;
-settled().then(() => mergeStatic(world.group));
+// 俯视不要顶：底面高过人头的东西（亭子顶和额枋、葡萄架顶和垂下的葡萄、树冠的叶片）全拿掉，树冠没了剩下的光树干也拿掉，院子地面和人一眼看全，
+// 也就用不着透视镂空。灯、灯笼的发光件留着。模型是异步加载的，等齐了再剥一遍，然后才合并。
+const HEAD = 1.7;
+function stripOverhead(root) {
+  const bb = new THREE.Box3(), m = new THREE.Matrix4(), p = new THREE.Vector3(), zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const glows = new Set(theme.glows), gone = [];
+  root.updateMatrixWorld(true);
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.isInstancedMesh) {
+      let hit = false;
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); p.setFromMatrixPosition(m).applyMatrix4(o.matrixWorld); if (p.y > HEAD) { o.setMatrixAt(i, zero); hit = true; } }
+      if (hit) o.instanceMatrix.needsUpdate = true;
+      return;
+    }
+    if ([].concat(o.material).some(x => glows.has(x) || (x.emissive && x.emissive.getHex() !== 0 && x.emissiveIntensity > 0.5))) return;
+    bb.setFromObject(o);
+    const bare = bb.max.y > 3.2 && bb.max.x - bb.min.x < 0.8 && bb.max.z - bb.min.z < 0.8;   // 细高的：树干
+    if (bb.min.y > HEAD || bare) gone.push(o);
+  });
+  for (const o of gone) o.removeFromParent();
+}
+stripOverhead(world.group);
+settled().then(() => { stripOverhead(world.group); mergeStatic(world.group); });
 
 // 屋里的灯比真光源多：固定几个真光源，跟着小偷挪到离他最近的那几盏灯上。
 const allLamps = world.lamps.map(l => ({ ...l, p: l.parent.localToWorld(new THREE.Vector3(l.x, l.y, l.z)) }));
@@ -88,6 +112,15 @@ function placeLamps(t) {
 const R = 0.2;   // 碰撞半径
 const nav = makeNav(SOLIDS, R, BOUNDS);
 const figDefs = Object.fromEntries(theme.people.map(p => [p.id, p]));
+// 家里人换上古装：交领、老爷戴冠穿长袍。只在这一页改，起家主画面不动。
+const ANCIENT = {
+  father: { collar: '#E8DCC0', robe: '#3F5F8A', hairStyle: 'guan' },
+  mother: { collar: '#C2463E' },
+  grandpa: { collar: '#E8DCC0', robe: '#6E5A48', hairStyle: 'cap' },
+  grandma: { collar: '#E8DCC0' },
+  child: { collar: '#F2E6C8' },
+};
+for (const [id, extra] of Object.entries(ANCIENT)) if (figDefs[id]) figDefs[id] = { ...figDefs[id], look: { ...figDefs[id].look, ...extra } };
 
 function addFigure(def) {
   const fig = new Figure(def);
@@ -100,13 +133,12 @@ function makeTag() { const t = document.createElement('div'); t.className = 'nta
 // 小偷：一身黑，背个布袋，偷到东西布袋就鼓起来。
 const player = {
   x: START.x, z: START.z, face: START.face, gy: 0, ph: 0, hidden: null, loot: [], moving: false, running: false,
-  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#22252B', trim: '#7A1E1E', bottom: '#1A1C20', shoe: '#111', hairStyle: 'short' } }),
+  // 夜行衣：紧袖黑短衣、黑裤扎绑腿、黑头巾、蒙面，腰里一道深红布带。
+  fig: addFigure({ id: 'thief', name: '你', body: 'mother', look: { skin: '#E4B48C', hair: '#141414', top: '#1C1E24', trim: '#1C1E24', collar: '#3A3D46', belt: '#7A1E1E', bottom: '#17191E', leggings: '#2E3038', shoe: '#111', hairStyle: 'wrap', wrap: '#141519', mask: '#141519' } }),
 };
 {
   const g = new THREE.Group(); g.position.set(0, 0.05, -0.2); player.fig.j.torso.add(g);
   ball(g, 0.2, 0, 0.0, 0, '#8E7A58', { s: [1, 1.15, 0.8] }); player.sack = g; g.visible = false;
-  // 蒙面巾
-  box(player.fig.j.neck, 0.36, 0.1, 0.34, 0, 0.18, 0.03, '#1A1A1E', { round: 0.04 });
   // 脚下一圈淡光圈：一身黑在夜里也认得出自己在哪。
   const ring = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicNodeMaterial({ color: '#BFE0FF', transparent: true, opacity: 0.35, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.renderOrder = 2; player.fig.root.add(ring);
@@ -484,7 +516,6 @@ function placeTag(n) {
 }
 
 // ---------------------------------------------------------------------------- 主循环
-const focus = Array.from({ length: 6 }, () => new THREE.Vector3());
 let last = performance.now(), elapsed = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -515,10 +546,6 @@ renderer.setAnimationLoop(() => {
     $('#stance').textContent = player.hidden ? `躲在${player.hidden.name}里` : player.running ? '跑（脚步响）' : '走（轻手轻脚）';
   }
   updateCamera(dt);
-  // 挡住小偷和家丁的树冠、亭子顶镂空
-  const pts = [[focus[0].set(player.x, player.gy + 0.8, player.z), 1.4]];
-  npcs.filter(n => n.kind === 'guard').slice(0, 4).forEach((n, i) => pts.push([focus[i + 1].set(n.x, n.gy + 0.8, n.z), 1.1]));
-  setFocus(pts);
   pipeline.render();
 });
 

@@ -98,7 +98,7 @@ const N = Math.PI, S = 0, E = Math.PI / 2, W = -Math.PI / 2;
 export const GUARDS = [
   {
     id: 'afu', name: '家丁 阿福', speed: 1.1,
-    look: { skin: '#D9A880', hair: '#1E1814', top: '#4A4038', trim: '#B23A2E', bottom: '#2E2A26', shoe: '#1E1A18', hairStyle: 'cap' },
+    look: { skin: '#D9A880', hair: '#1E1814', top: '#8A7458', trim: '#5E4E3C', collar: '#E6DCC6', belt: '#B23A2E', bottom: '#3A332C', leggings: '#D8CFBC', shoe: '#1E1A18', hairStyle: 'wrap', wrap: '#4F72A0' },
     route: [
       { x: 26.6, z: 22.2, wait: 2.5, look: 0.9, face: S },
       { x: 21.4, z: 19.2 },
@@ -111,7 +111,7 @@ export const GUARDS = [
   },
   {
     id: 'agui', name: '家丁 阿贵', speed: 1.0,
-    look: { skin: '#E4B48C', hair: '#1E1814', top: '#3A4450', trim: '#C9A35A', bottom: '#2A2E34', shoe: '#1E1A18', hairStyle: 'cap' },
+    look: { skin: '#E4B48C', hair: '#1E1814', top: '#62788C', trim: '#46566A', collar: '#E6DCC6', belt: '#2A2E34', bottom: '#2E333A', leggings: '#D8CFBC', shoe: '#1E1A18', hairStyle: 'wrap', wrap: '#9A5440' },
     route: [
       { x: 44.4, z: 18.6, wait: 2, look: 0.9, face: N },
       { x: 44.0, z: 15.6 },

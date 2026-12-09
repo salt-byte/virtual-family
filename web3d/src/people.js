@@ -59,7 +59,13 @@ export class Figure {
     box(torso, B.HEM[1], B.HEM[2], B.HEM[0], 0, B.WAIST - B.HIP - B.HEM[3], 0, k.top, { round: 0.06 });
     cyl(torso, 0.05, 0.1, 0, B.NECK - B.HIP - 0.08, 0, k.skin);
     torus(torso, 0.065, 0.02, 0, B.NECK - B.HIP - 0.03, 0, k.trim, { s: [1, 1, 1.5] });
-    box(torso, bw + 0.01, 0.05, bd + 0.01, 0, B.WAIST - B.HIP + 0.02, 0, k.trim, { round: 0.02 });  // belt / sash
+    box(torso, bw + 0.01, 0.05, bd + 0.01, 0, B.WAIST - B.HIP + 0.02, 0, k.belt ?? k.trim, { round: 0.02 });  // belt / sash
+    // 交领：左襟压右襟，前胸一道斜边从右肩斜到左腰（可选，k.collar 是领边的颜色）
+    if (k.collar) {
+      const y0 = B.NECK - B.HIP - 0.06, y1 = B.WAIST - B.HIP + 0.06, len = Math.hypot(bw * 0.55, y0 - y1);
+      const band = box(torso, 0.05, len, 0.012, 0, (y0 + y1) / 2 - len / 2, bd / 2 + 0.004, k.collar, { round: 0.005 });
+      band.rotation.z = Math.atan2(bw * 0.55, y0 - y1);
+    }
     // A robe or skirt hangs from the waist; hidden when sitting or lying (the legs show instead).
     this.robe = null;
     const skirt = k.robe || k.skirt;
@@ -105,6 +111,7 @@ export class Figure {
       const sh = B.KNEE - B.ANKLE;
       limb(kn, B.LEG_R * 0.92, sh, k.bottom);
       ball(kn, B.LEG_R + 0.012, 0, -sh - 0.02, 0.045, k.shoe, { s: [0.9, 0.55, 1.4] });
+      if (k.leggings) cyl(kn, B.LEG_R * 0.92 + 0.012, sh * 0.55, 0, -sh * 0.95, 0, k.leggings);   // 绑腿
       return [hp, kn];
     };
     const [thighL, kneeL] = leg(-1), [thighR, kneeR] = leg(1);
@@ -138,6 +145,11 @@ export class Figure {
         ball(g, R * 1.02, 0, hy + 0.03, -0.03, H, { s: [1, 0.85, 1] });
         ball(g, R * 1.04, 0, hy + 0.07, -0.02, '#2A2420', { s: [1, 0.6, 1] });
         ball(g, 0.02, 0, hy + R + 0.03, -0.02, '#C2463E'); break;
+      case 'wrap':     // 头巾：布把头发整个包住，脑后打个结，两根布条垂下来（k.wrap 是布的颜色）
+        ball(g, R * 1.07, 0, hy + 0.05, -0.02, k.wrap ?? H, { s: [1, 0.86, 1.02] });
+        ball(g, 0.055, 0, hy + 0.02, -R - 0.03, k.wrap ?? H);
+        for (const s of [-1, 1]) box(g, 0.04, 0.16, 0.015, s * 0.03, hy - 0.12, -R - 0.04, k.wrap ?? H, { round: 0.006 });
+        break;
       case 'band':     // a grey bun and a forehead band (抹额) with a jewel
         ball(g, R * 1.05, 0, hy + 0.02, -0.03, H);
         ball(g, 0.08, 0, hy + 0.0, -R - 0.02, H);
@@ -145,6 +157,7 @@ export class Figure {
         ball(g, 0.025, 0, hy + 0.1, R * 0.95, '#9DC3B0'); break;
       default: ball(g, R * 1.03, 0, hy + 0.03, -0.02, H, { s: [1, 0.85, 1] });
     }
+    if (k.mask) box(g, R * 1.9, R * 0.75, R * 1.05, 0, hy - R * 0.6, R * 0.5, k.mask, { round: 0.06 });   // 蒙面巾，只露眼睛
     if (k.glasses) for (const s of [-1, 1]) torus(g, 0.04, 0.006, s * 0.075, hy - 0.01, R * 0.95, '#3A3A3A', { rx: 0 });
     if (k.beard) { ball(g, 0.06, 0, hy - R * 0.8, R * 0.7, '#ECEAE4', { s: [1, 1.6, 0.7] }); for (const s of [-1, 1]) ball(g, 0.03, s * 0.05, hy - 0.08, R * 0.92, '#ECEAE4', { s: [1.6, 0.5, 0.6] }); }
   }
